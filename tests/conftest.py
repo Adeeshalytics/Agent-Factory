@@ -16,18 +16,18 @@ def connect() -> AbstractContextManager[PostgresSaver]:
     return PostgresSaver.from_conn_string(DATABASE_URL)
 
 
-@pytest.fixture(scope="session", autouse=True)
+@pytest.fixture(scope="session")
 def checkpoint_tables() -> None:
     with connect() as saver:
         saver.setup()
 
 
 @pytest.fixture
-def saver() -> Iterator[PostgresSaver]:
+def saver(checkpoint_tables: None) -> Iterator[PostgresSaver]:
     with connect() as saver:
         yield saver
 
 
 @pytest.fixture
-def config() -> RunnableConfig:
+def config(checkpoint_tables: None) -> RunnableConfig:
     return {"configurable": {"thread_id": str(uuid4())}}

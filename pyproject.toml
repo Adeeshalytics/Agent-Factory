@@ -9,13 +9,22 @@ dependencies = [
     "langgraph-checkpoint-postgres==3.3.0",
     "psycopg[binary]==3.3.11",
     "pydantic==2.14.4",
+    "pyyaml==6.0.5",
+    "typer==0.30.1",
 ]
 
 [dependency-groups]
-dev = ["mypy==2.5.0", "pytest==9.2.0", "ruff==0.17.8"]
+dev = ["mypy==2.5.0", "pytest==9.2.0", "ruff==0.17.8", "types-pyyaml==6.0.12.20261226"]
 
-[tool.uv]
-package = false
+[project.scripts]
+forge = "forge.cli:app"
+
+[build-system]
+requires = ["hatchling==1.33.0"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["forge"]
 
 [tool.pytest.ini_options]
 pythonpath = ["."]
@@ -29,4 +38,4 @@ select = ["E", "F", "I", "UP", "B", "SIM"]
 
 [tool.mypy]
 strict = true
-packages = ["examples", "tests"]
+packages = ["examples", "forge", "tests"]
