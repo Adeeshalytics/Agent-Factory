@@ -29,7 +29,7 @@ def upgrade(change: str) -> str:
     return run_release("resume", change, thread_id)
 
 
-def test_upgrades_across_processes() -> None:
+def test_upgrades_across_processes(checkpoint_tables: None) -> None:
     # Each case has its own thread ID, so the three can run side by side.
     with ThreadPoolExecutor(max_workers=len(EXPECTED)) as pool:
         outcomes = dict(zip(EXPECTED, pool.map(upgrade, EXPECTED), strict=True))

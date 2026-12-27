@@ -7,9 +7,22 @@ The demo is a bank fraud-alert agent. All data is synthetic and no bank is invol
 
 ## Status
 
-Early. What exists today is a hand-written agent and a test suite that upgrades it while cases are paused.
-The [measured results](docs/langgraph-resume-behaviour.md) show which changes strand a case. The generator
-and the upgrade check are not built yet.
+Early. What exists today:
+
+- A validator for `agent.yaml`. It refuses unreachable steps, loops that never end and any path to a write
+  tool that skips human approval, and gives each valid spec a hash that ignores formatting.
+- A hand-written agent and a test suite that upgrades it while cases are paused. The
+  [measured results](docs/langgraph-resume-behaviour.md) show which changes strand a case.
+
+The generator and the upgrade check are not built yet.
+
+## Check a spec
+
+```sh
+uv run forge validate agents/fraud-triage/agent.yaml
+```
+
+Problems are listed with their line numbers, and the exit code is 1.
 
 ## Run the tests
 

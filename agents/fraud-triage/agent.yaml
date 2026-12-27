@@ -1,0 +1,34 @@
+apiVersion: agent/v1
+name: fraud-triage
+version: 1.0.0
+
+model:
+  provider: fake
+  name: fixed-rules
+
+state:
+  alert_id: {type: string, required: true}
+  customer: {type: object}
+  transactions: {type: array}
+  risk: {type: enum, values: [low, medium, high]}
+  decision: {type: enum, values: [clear, escalate]}
+  case_ref: {type: string}
+
+tools:
+  - {name: get_customer, server: bank, access: read}
+  - {name: get_transactions, server: bank, access: read}
+  - {name: open_case, server: bank, access: write, approval: analyst_check}
+
+steps:
+  - {id: gather_context, type: tools, use: [get_customer, get_transactions], next: assess}
+  - {id: assess, type: llm, prompt: prompts/assess.md, output: [risk], next: analyst_check}
+  - id: analyst_check
+    type: approval
+    output: [decision]
+    routes: {escalate: open_case, clear: end}
+  - {id: open_case, type: tools, use: [open_case], next: end}
+
+guardrails:
+  max_steps: 20
+  max_tokens: 8000
+  redact: [account_number, national_id]

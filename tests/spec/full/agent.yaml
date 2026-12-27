@@ -1,0 +1,45 @@
+apiVersion: agent/v1
+name: fraud-triage
+version: 2.0.0
+
+model:
+  provider: ollama
+  name: pinned-model-tag
+  temperature: 0
+
+state:
+  alert_id: {type: string, required: true}
+  customer: {type: object}
+  risk: {type: enum, values: [low, medium, high]}
+  decision: {type: enum, values: [clear, escalate]}
+
+tools:
+  - {name: get_customer, server: bank, access: read}
+  - {name: get_transactions, server: bank, access: read}
+  - {name: open_case, server: bank, access: write, approval: human_review}
+
+context:
+  features: [txn_count_24h, avg_amount_30d, new_device]
+  documents: {collection: fraud-policy, top_k: 5}
+
+steps:
+  - {id: gather_context, type: tools, use: [get_customer, get_transactions], next: check_sanctions}
+  - {id: check_sanctions, type: agent, card: sanctions-check, next: assess}
+  - {id: assess, type: llm, prompt: prompts/assess.md, output: [risk], next: human_review}
+  - id: human_review
+    type: approval
+    output: [decision]
+    routes: {escalate: open_case, clear: end}
+  - {id: open_case, type: tools, use: [open_case], next: end}
+
+moves:
+  - {from: analyst_check, to: human_review}
+
+guardrails:
+  max_steps: 20
+  max_tokens: 8000
+  redact: [account_number, national_id]
+
+api:
+  scopes: {start: cases.write, approve: cases.approve}
+  rate_limit: 60/minute
