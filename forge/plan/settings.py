@@ -1,0 +1,93 @@
+"""Rules for everything that is not a step, a field or a tool."""
+
+from collections.abc import Iterator
+from fractions import Fraction
+
+from forge.plan.findings import Finding, behaviour, breaking, safe, warning
+from forge.plan.upgrade import Upgrade
+from forge.spec.models import LlmStep
+
+SECONDS = {"second": 1, "minute": 60, "hour": 3600}
+
+
+def setting_rules(up: Upgrade) -> Iterator[Finding]:
+    yield from _model(up)
+    yield from _guardrails(up)
+    yield from _api(up)
+    yield from _context(up)
+    yield from _code(up)
+
+
+def _model(up: Upgrade) -> Iterator[Finding]:
+    old, new = up.old.spec.model, up.new.spec.model
+    if (old.provider, old.name) != (new.provider, new.name):
+        names = f"{old.provider} {old.name} to {new.provider} {new.name}"
+        yield behaviour(f"model changed from {names}")
+    if old.temperature != new.temperature:
+        yield behaviour(f"temperature changed from {old.temperature:g} to {new.temperature:g}")
+
+
+def _guardrails(up: Upgrade) -> Iterator[Finding]:
+    old, new = up.old.spec.guardrails, up.new.spec.guardrails
+    for name in ("max_steps", "max_tokens"):
+        before, after = getattr(old, name), getattr(new, name)
+        if after < before:
+            yield warning(f"{name} lowered from {before} to {after}", "a long case may now stop")
+        elif after > before:
+            yield safe(f"{name} raised from {before} to {after}")
+    for name in sorted(set(old.redact) - set(new.redact)):
+        yield warning(f'"{name}" is no longer redacted', "the model will now see it")
+    for name in sorted(set(new.redact) - set(old.redact)):
+        yield behaviour(f'"{name}" is now redacted, so the model no longer sees it')
+
+
+def _api(up: Upgrade) -> Iterator[Finding]:
+    old, new = up.old.spec.api, up.new.spec.api
+    for name in ("start", "approve"):
+        before, after = getattr(old.scopes, name), getattr(new.scopes, name)
+        if before != after:
+            message = f'the API scope to {name} a case changed from "{before}" to "{after}"'
+            yield breaking(message, "callers with the old scope would be refused")
+    before, after = _rate(old.rate_limit), _rate(new.rate_limit)
+    text = f"from {old.rate_limit} to {new.rate_limit}"
+    if after < before:
+        yield warning(f"the API rate limit fell {text}", "busy callers may be refused")
+    elif old.rate_limit != new.rate_limit:
+        yield safe(f"the API rate limit changed {text}")
+
+
+def _rate(limit: str) -> Fraction:
+    count, period = limit.split("/")
+    return Fraction(int(count), SECONDS[period])
+
+
+def _context(up: Upgrade) -> Iterator[Finding]:
+    old, new = up.old.spec.context, up.new.spec.context
+    steps = [name for name, step in up.new.spec.steps.items() if isinstance(step, LlmStep)]
+    readers = f"read by {', '.join(sorted(steps)) or 'no step'}"
+    for name in sorted(set(old.features) - set(new.features)):
+        yield warning(f'feature "{name}" removed', readers)
+    for name in sorted(set(new.features) - set(old.features)):
+        yield behaviour(f'new feature "{name}"', readers, adds=True)
+    for name in sorted(set(old.features) & set(new.features)):
+        if up.old.features.get(name) != up.new.features.get(name):
+            yield warning(f'the definition of feature "{name}" changed', readers)
+    if old.documents != new.documents:
+        yield behaviour("the document search changed", readers)
+
+
+def _code(up: Upgrade) -> Iterator[Finding]:
+    old, new = up.old.code, up.new.code
+    for name in sorted(old.keys() | new.keys()):
+        if old.get(name) == new.get(name):
+            continue
+        if name in ("generator", "runtime"):
+            yield behaviour(f"the {name} changed", "every step may work differently")
+        else:
+            change = "changed" if name in old and name in new else "added or removed"
+            yield behaviour(f"your own code {change}: {name}")
+    for name in sorted(up.old.packages.keys() | up.new.packages.keys()):
+        before, after = up.old.packages.get(name, "none"), up.new.packages.get(name, "none")
+        if before != after:
+            reason = "run the resume tests, because saved cases are read by this version"
+            yield warning(f"{name} changed from {before} to {after}", reason)

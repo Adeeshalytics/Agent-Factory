@@ -13,12 +13,14 @@ Early. What exists today:
   tool that skips human approval, and gives each valid spec a hash that ignores formatting.
 - A generator that turns a valid spec into a LangGraph package. The
   [generated fraud agent](agents/fraud-triage/fraud_triage) passes the same tests as the hand-written one.
+- A lock file for each release, and a check that compares two releases with
+  [fixed rules](docs/upgrade-rules.md). The tests compare its predictions with cases that were really paused.
 - An MCP server with the bank's three tools, and a Spring Boot mock bank behind it.
 - A hand-written agent and a test suite that upgrades it while cases are paused. The
   [measured results](docs/langgraph-resume-behaviour.md) show which changes strand a case.
 
-The upgrade check is not built yet. The generator refuses `moves`, `context` and `agent` steps for now, and the
-limits under `guardrails` and `api` are not enforced; `redact` is.
+The upgrade check does not look at live cases or test behaviour yet. The generator refuses `moves`, `context` and
+`agent` steps for now, so a rename cannot be declared yet, and the limits under `guardrails` and `api` are not enforced; `redact` is.
 
 ## Check a spec
 
@@ -43,6 +45,32 @@ a running server:
 
 ```sh
 uv run forge fetch-tools agents/fraud-triage/agent.yaml bank http://127.0.0.1:58001/mcp
+```
+
+## Check an upgrade
+
+```sh
+uv run forge lock agents/fraud-triage/agent.yaml
+```
+
+This records the release in `releases/<version>.lock`. A lock is never overwritten. After a change to the agent,
+`plan` compares it with the latest earlier release:
+
+```sh
+uv run forge plan agents/fraud-triage/agent.yaml
+```
+
+With the approval step renamed and the version raised to 2.0.0, it prints:
+
+```text
+fraud-triage 1.0.0 -> 2.0.0
+
+BREAKING   step "analyst_check" renamed to "human_review"
+           a case paused there could never resume, and nothing would report it
+           fix: declare the rename under moves: {from: analyst_check, to: human_review}
+
+Version needed: MAJOR
+Result: BLOCKED
 ```
 
 ## Run the tests
