@@ -1,0 +1,46 @@
+"""One typed method for each tool."""
+
+from collections.abc import Mapping
+from typing import Any, Literal, NotRequired, Protocol, TypedDict, cast
+
+from runtime.tools import McpServer
+{% macro signature(tool) -%}
+def {{ tool.name }}(self{% if tool.inputs %}, *{% endif %}
+{%- for input in tool.inputs %}, {{ input.name }}: {{ input.type }}
+{%- if not input.required %}{% if "None" not in input.type and input.type != "Any" %} | None{% endif %} = None{% endif %}
+{%- endfor %}) -> {{ tool.name | camel }}Result:
+{%- endmacro %}
+{% for tool in tools %}
+
+
+class {{ tool.name | camel }}Result(TypedDict):
+{% for output in tool.outputs %}
+    {{ output.name }}: {% if output.certain %}{{ output.type }}{% else %}NotRequired[{{ output.type }}]{% endif %}
+
+{% else %}
+    pass
+{% endfor %}
+{% endfor %}
+
+
+class Tools(Protocol):
+{% for tool in tools %}
+    {{ signature(tool) }} ...
+
+{% else %}
+    pass
+{% endfor %}
+
+
+class McpTools:
+    """Calls the real tools. Needs one server for each name under `server` in agent.yaml."""
+
+    def __init__(self, servers: Mapping[str, McpServer]) -> None:
+        self._servers = servers
+{% for tool in tools %}
+
+    {{ signature(tool) }}
+        result = self._servers[{{ tool.server | literal }}].call({{ tool.name | literal }}, {
+{%- for input in tool.inputs %}{{ input.name | literal }}: {{ input.name }}, {% endfor %}})
+        return cast({{ tool.name | camel }}Result, result)
+{% endfor %}

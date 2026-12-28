@@ -1,0 +1,32 @@
+# Uses everything the demo agent does not: custom code, a loop, two servers, defaults and awkward text.
+apiVersion: agent/v1
+name: refund-desk
+version: 0.1.0
+model: {provider: ollama, name: "a \"quoted\" name", temperature: 0.5}
+
+state:
+  order_id: {type: string, required: true}
+  attempts: {type: integer, default: 0}
+  labels: {type: array, default: ["it's", 'say "hi"']}
+  order: {type: object}
+  note: {type: string}
+  amount: {type: number}
+  verdict: {type: enum, values: ["more \"proof\"", pay, pay_part, "no"]}
+  receipt: {type: string}
+
+tools:
+  - {name: find_order, server: shop, access: read}
+  - {name: find_note, server: shop, access: read}
+  - {name: pay_back, server: bank-core, access: write, approval: review}
+
+steps:
+  - {id: look_up, type: tools, use: [find_order, find_note], next: count}
+  - {id: count, type: code, function: money.rules.count, output: [attempts], next: price}
+  - {id: price, type: llm, prompt: prompts/price.md, output: [amount], next: review}
+  - id: review
+    type: approval
+    output: [verdict]
+    routes: {"more \"proof\"": look_up, pay: refund, pay_part: refund, "no": end}
+  - {id: refund, type: tools, use: [pay_back], next: end}
+
+guardrails: {redact: [card]}

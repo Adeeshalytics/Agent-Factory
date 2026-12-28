@@ -1,0 +1,33 @@
+{
+  "tools": [
+    {
+      "name": "find_order",
+      "description": "",
+      "inputSchema": {
+        "type": "object",
+        "properties": {"order_id": {"type": "string"}, "pageSize": {"type": "integer"}},
+        "required": ["order_id"]
+      },
+      "outputSchema": {
+        "type": "object",
+        "$defs": {"Order": {"type": "object"}},
+        "properties": {"order": {"$ref": "#/$defs/Order"}, "took_ms": {"type": "number"}},
+        "required": ["order", "took_ms"]
+      }
+    },
+    {
+      "name": "find_note",
+      "description": "",
+      "inputSchema": {
+        "type": "object",
+        "properties": {"order": {"type": "object"}},
+        "required": ["order"]
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {"note": {"anyOf": [{"type": "string"}, {"type": "null"}]}},
+        "required": ["note"]
+      }
+    }
+  ]
+}

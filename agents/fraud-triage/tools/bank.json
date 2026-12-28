@@ -1,0 +1,142 @@
+{
+  "tools": [
+    {
+      "description": "The customer an alert is about.",
+      "inputSchema": {
+        "properties": {
+          "alert_id": {
+            "pattern": "^[A-Za-z0-9-]{1,64}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "alert_id"
+        ],
+        "type": "object"
+      },
+      "name": "get_customer",
+      "outputSchema": {
+        "$defs": {
+          "Customer": {
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "name"
+            ],
+            "title": "Customer",
+            "type": "object"
+          }
+        },
+        "properties": {
+          "customer": {
+            "$ref": "#/$defs/Customer"
+          }
+        },
+        "required": [
+          "customer"
+        ],
+        "title": "CustomerFound",
+        "type": "object"
+      }
+    },
+    {
+      "description": "The recent transactions behind an alert.",
+      "inputSchema": {
+        "properties": {
+          "alert_id": {
+            "pattern": "^[A-Za-z0-9-]{1,64}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "alert_id"
+        ],
+        "type": "object"
+      },
+      "name": "get_transactions",
+      "outputSchema": {
+        "$defs": {
+          "Transaction": {
+            "properties": {
+              "amount": {
+                "type": "number"
+              },
+              "new_device": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "amount",
+              "new_device"
+            ],
+            "title": "Transaction",
+            "type": "object"
+          }
+        },
+        "properties": {
+          "transactions": {
+            "items": {
+              "$ref": "#/$defs/Transaction"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "transactions"
+        ],
+        "title": "TransactionsFound",
+        "type": "object"
+      }
+    },
+    {
+      "description": "Open a fraud case. Repeating a call with the same key returns the same case.",
+      "inputSchema": {
+        "properties": {
+          "alert_id": {
+            "pattern": "^[A-Za-z0-9-]{1,64}$",
+            "type": "string"
+          },
+          "idempotency_key": {
+            "maxLength": 255,
+            "minLength": 1,
+            "type": "string"
+          },
+          "risk": {
+            "enum": [
+              "low",
+              "medium",
+              "high"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "alert_id",
+          "risk",
+          "idempotency_key"
+        ],
+        "type": "object"
+      },
+      "name": "open_case",
+      "outputSchema": {
+        "properties": {
+          "case_ref": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "case_ref"
+        ],
+        "title": "CaseOpened",
+        "type": "object"
+      }
+    }
+  ]
+}
