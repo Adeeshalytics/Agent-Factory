@@ -1,0 +1,34 @@
+"""The steps and the ways between them."""
+
+from typing import Any
+
+from langgraph.checkpoint.base import BaseCheckpointSaver
+from langgraph.graph import END, START, StateGraph
+from langgraph.graph.state import CompiledStateGraph
+
+from runtime.models import Model
+
+from .nodes import Nodes
+from .state import State
+from .tools import Tools
+{% macro target(name) %}{% if name == end %}END{% else %}{{ name | literal }}{% endif %}{% endmacro %}
+
+
+def build_graph(
+    tools: Tools, model: Model, checkpointer: BaseCheckpointSaver[Any]
+) -> CompiledStateGraph[Any, Any, Any, Any]:
+    nodes = Nodes(tools, model)
+    graph = StateGraph(State)
+{% for step in steps %}
+    graph.add_node({{ step.id | literal }}, nodes.{{ step.id }})
+{% endfor %}
+    graph.add_edge(START, {{ spec.start | literal }})
+{% for step in steps %}
+{% if step.type == "approval" %}
+    graph.add_conditional_edges({{ step.id | literal }}, nodes.after_{{ step.id }}, {
+{%- for answer in step.routes | sort %}{{ answer | literal }}: {{ target(step.routes[answer]) }}, {% endfor %}})
+{% else %}
+    graph.add_edge({{ step.id | literal }}, {{ target(step.next) }})
+{% endif %}
+{% endfor %}
+    return graph.compile(checkpointer=checkpointer)

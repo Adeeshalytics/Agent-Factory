@@ -74,9 +74,12 @@ class Steps:
 
     def analyst_check(self, state: FraudState) -> FraudState:
         # Runs again from the top on resume, so nothing may be written here.
-        decision = interrupt({"alert_id": state["alert_id"], "risk": state["risk"]})
-        if decision not in ("clear", "escalate"):
-            raise ValueError(f"unknown decision: {decision!r}")
+        # The schema refuses a wrong answer before LangGraph saves it. Checking afterwards is too
+        # late: the saved answer is replayed on every resume, and the case can never be answered.
+        allowed: Any = Decision
+        decision = interrupt(
+            {"alert_id": state["alert_id"], "risk": state["risk"]}, response_schema=allowed
+        )
         return {"decision": decision}
 
     def open_case(self, state: FraudState) -> FraudState:

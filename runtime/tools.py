@@ -1,0 +1,53 @@
+"""Calls to MCP tool servers."""
+
+import asyncio
+from typing import Any
+
+from langchain_core.runnables import RunnableConfig
+from mcp import Client
+
+
+class ToolCallError(RuntimeError):
+    pass
+
+
+class McpServer:
+    def __init__(self, url: str, timeout: float = 30) -> None:
+        self._url = url
+        self._timeout = timeout
+
+    def call(self, tool: str, arguments: dict[str, Any]) -> Any:
+        """The structured result of a tool. Inputs without a value are left out."""
+        given = {name: value for name, value in arguments.items() if value is not None}
+        return asyncio.run(self._call(tool, given))
+
+    async def _call(self, tool: str, arguments: dict[str, Any]) -> Any:
+        try:
+            async with Client(
+                self._url, read_timeout_seconds=self._timeout, keep_open_on_network_error=True
+            ) as client:
+                result = await client.call_tool(tool, arguments)
+        except Exception as error:
+            raise ToolCallError(f"{tool} at {self._url} failed: {cause(error)}") from error
+        if result.is_error:
+            reason = " ".join(getattr(part, "text", "") for part in result.content)
+            raise ToolCallError(f"{tool} failed: {reason}")
+        return result.structured_content or {}
+
+
+def cause(error: Exception) -> Exception:
+    """The MCP client wraps a network error in groups that say nothing themselves."""
+    while isinstance(error, ExceptionGroup):
+        error = error.exceptions[0]
+    return error
+
+
+def call_key(config: RunnableConfig, call: int) -> str:
+    """The same for every retry of one write, and different for every other write.
+
+    LangGraph keeps the step number when it runs an unfinished step again, and raises it when a
+    loop comes back to the same step.
+    """
+    metadata = config["metadata"]
+    case = config["configurable"]["thread_id"]
+    return f"{case}:{metadata['langgraph_node']}:{metadata['langgraph_step']}:{call}"

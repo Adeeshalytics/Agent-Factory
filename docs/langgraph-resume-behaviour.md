@@ -28,6 +28,12 @@ release 2 receives the answer. The tests in `tests/resume` assert every row.
 
 The renamed Pydantic field has a default of `None`, which is what hides the loss.
 
+## Wrong answers
+
+A step that checks the analyst's answer after `interrupt()` returns is too late. LangGraph has already saved the
+answer and replays it on every resume, so the correct one never arrives. Passing `response_schema` to `interrupt()`
+refuses a wrong answer before it is saved, and the case keeps waiting. `tests/agents` asserts this.
+
 ## Consequences
 
 - A stranded case raises nothing, and the new release reports it as finished. Only the old release still

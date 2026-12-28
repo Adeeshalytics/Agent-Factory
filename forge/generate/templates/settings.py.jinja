@@ -1,0 +1,10 @@
+"""Fixed values of this release."""
+
+from runtime.models import ModelSettings
+
+NAME = {{ spec.name | literal }}
+VERSION = {{ spec.version | literal }}
+SPEC_HASH = {{ spec.hash | literal }}
+MODEL = ModelSettings(provider={{ spec.model.provider | literal }}, name={{ spec.model.name | literal }}, temperature={{ spec.model.temperature }})
+# Never sent to the model.
+REDACT = {{ spec.guardrails.redact | literal }}

@@ -1,0 +1,74 @@
+"""The work of each step."""
+
+from typing import Any, Literal
+
+from langchain_core.runnables import RunnableConfig
+from langgraph.types import interrupt
+
+from runtime.models import Model, redact
+from runtime.tools import call_key
+
+{% for step in code_steps %}
+{% set module, function = step.function.rsplit(".", 1) %}
+from .extensions.{{ module }} import {{ function }} as _run_{{ step.id }}
+{% endfor %}
+from .prompts import PROMPTS
+from .settings import REDACT
+from .state import FIELDS, State
+from .tools import Tools
+{% macro names(list) %}{% for name in list %}, {{ name | literal }}{% endfor %}{% endmacro %}
+{% macro read(input) -%}
+FIELDS.{{ "read" if input.certain else "find" }}({{ input.name | literal }}, {% if input.from_this_step %}new, {% endif %}state)
+{%- endmacro %}
+
+
+class Nodes:
+    def __init__(self, tools: Tools, model: Model) -> None:
+        self._tools = tools
+        self._model = model
+{% for step in steps %}
+
+{% if step.type == "tools" %}
+{% set keyed = calls[step.id] | selectattr("key") | list %}
+    def {{ step.id }}(self, state: State{% if keyed %}, config: RunnableConfig{% endif %}) -> State:
+        new: State = {}
+{% for call in calls[step.id] %}
+        {{ call.tool ~ '_result = ' if call.outputs or call.maybe }}self._tools.{{ call.tool }}(
+{%- for input in call.inputs %}{{ input.name }}={{ read(input) }}, {% endfor %}
+{%- if call.key %}{{ key }}=call_key(config, {{ loop.index }}){% endif %})
+{% if call.outputs or call.maybe %}
+        new |= FIELDS.check({{ call.tool | literal }}, {{ call.tool }}_result{{ names(call.outputs) }}
+{%- if call.maybe %}, optional=({% for name in call.maybe %}{{ name | literal }}, {% endfor %}){% endif %})
+{% endif %}
+{% endfor %}
+        return new
+{% elif step.type == "llm" %}
+    def {{ step.id }}(self, state: State) -> Any:
+        known = redact(FIELDS.known(state), REDACT)
+        answer = self._model.answer({{ step.id | literal }}, PROMPTS[{{ step.id | literal }}], known, FIELDS.schema({{ names(step.output)[2:] }}))
+        return FIELDS.check("the model", answer{{ names(step.output) }})
+{% elif step.type == "code" %}
+    def {{ step.id }}(self, state: State) -> Any:
+        result = _run_{{ step.id }}(FIELDS.known(state))
+{% if step.output %}
+        return FIELDS.check({{ step.function | literal }}, result{{ names(step.output) }})
+{% else %}
+        return {}
+{% endif %}
+{% elif step.type == "approval" %}
+    def {{ step.id }}(self, state: State) -> State:
+        # Runs again from the top on resume, so nothing may be written here.
+{% if step.id in shown %}
+        shown = { {%- for input in shown[step.id] %}{{ input.name | literal }}: {{ read(input) }}, {% endfor %} }
+{% else %}
+        shown = FIELDS.known(state)
+{% endif %}
+        # LangGraph refuses any other answer, and the case keeps waiting.
+        allowed: Any = {{ state_types[step.output[0]] }}
+        answer = interrupt(shown, response_schema=allowed)
+        return { {{- step.output[0] | literal }}: answer}
+
+    def after_{{ step.id }}(self, state: State) -> str:
+        return str(FIELDS.read({{ step.output[0] | literal }}, state))
+{% endif %}
+{% endfor %}

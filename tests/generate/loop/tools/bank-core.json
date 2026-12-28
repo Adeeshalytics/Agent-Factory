@@ -1,0 +1,23 @@
+{
+  "tools": [
+    {
+      "name": "pay_back",
+      "description": "",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_id": {"type": "string"},
+          "amount": {"type": "number"},
+          "note": {"type": "string"},
+          "idempotency_key": {"type": "string"}
+        },
+        "required": ["order_id", "amount", "idempotency_key"]
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {"receipt": {"type": "string"}},
+        "required": ["receipt"]
+      }
+    }
+  ]
+}

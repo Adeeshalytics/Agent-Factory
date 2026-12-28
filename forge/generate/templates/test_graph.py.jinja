@@ -1,0 +1,59 @@
+"""Gives every answer an approval allows, and checks the steps and writes that follow."""
+
+from typing import Any
+
+import pytest
+from langchain_core.runnables import RunnableConfig
+from langgraph.checkpoint.memory import InMemorySaver
+from langgraph.types import Command
+
+from runtime.models import FakeModel
+
+from . import nodes
+from .graph import build_graph
+
+
+class SampleTools:
+    def __init__(self) -> None:
+        self.writes: list[str] = []
+{% for tool in tools %}
+
+    def {{ tool.name }}(self, **given: Any) -> Any:
+{% if tool.name in writes %}
+        self.writes.append({{ tool.name | literal }})
+{% endif %}
+        return {{ tool.sample | literal }}
+{% endfor %}
+
+
+SAMPLE_MODEL = FakeModel({
+{%- for step in llm_steps %}
+{{ step.id | literal }}: lambda known: { {%- for name in step.output %}{{ name | literal }}: {{ samples[name] | literal }}, {% endfor %} },
+{%- endfor %} })
+
+
+@pytest.mark.parametrize(
+    ("answers", "steps", "writes"),
+    [
+{% for path in paths %}
+        ({{ path.answers | literal }}, {{ path.steps | literal }}, {{ path.writes | literal }}),
+{% endfor %}
+    ],
+)
+def test_path(answers: list[str], steps: list[str], writes: list[str]{% if code_steps %}, monkeypatch: pytest.MonkeyPatch{% endif %}) -> None:
+{% for step in code_steps %}
+    monkeypatch.setattr(nodes, "_run_{{ step.id }}", lambda known: { {%- for name in step.output %}{{ name | literal }}: {{ samples[name] | literal }}, {% endfor %} })
+{% endfor %}
+    tools = SampleTools()
+    graph = build_graph(tools, SAMPLE_MODEL, InMemorySaver())
+    config: RunnableConfig = {"configurable": {"thread_id": "case-1"}}
+    taken: list[str] = []
+
+    for given in [{{ start_values | literal }}, *(Command(resume=answer) for answer in answers)]:
+        assert not taken or graph.get_state(config).next, "finished before every answer was given"
+        for update in graph.stream(given, config, stream_mode="updates"):
+            taken += [step for step in update if step != "__interrupt__"]
+
+    assert taken == steps
+    assert tools.writes == writes
+    assert graph.get_state(config).next == ()

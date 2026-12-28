@@ -1,13 +1,22 @@
+from itertools import permutations
+
 import pytest
 from langchain_core.runnables import RunnableConfig
 from langgraph.checkpoint.postgres import PostgresSaver
 from langgraph.types import Command
 
-from examples.handwritten.fraud_agent import FakeBank, Transaction, build_graph, score_risk
+from examples.handwritten.fraud_agent import FakeBank, Transaction, score_risk
+from tests.agents.releases import RELEASES
+from tests.resume.harness import Outcome, Release, pause_case, resume_case
+
+
+@pytest.fixture(params=RELEASES)
+def build_graph(request: pytest.FixtureRequest) -> Release:
+    return RELEASES[request.param]
 
 
 def test_pauses_for_the_analyst_before_opening_a_case(
-    saver: PostgresSaver, config: RunnableConfig
+    build_graph: Release, saver: PostgresSaver, config: RunnableConfig
 ) -> None:
     bank = FakeBank()
     graph = build_graph(bank, saver)
@@ -19,7 +28,9 @@ def test_pauses_for_the_analyst_before_opening_a_case(
     assert bank.opened == []
 
 
-def test_escalating_opens_one_case(saver: PostgresSaver, config: RunnableConfig) -> None:
+def test_escalating_opens_one_case(
+    build_graph: Release, saver: PostgresSaver, config: RunnableConfig
+) -> None:
     bank = FakeBank()
     graph = build_graph(bank, saver)
     graph.invoke({"alert_id": "alert-1"}, config)
@@ -30,7 +41,9 @@ def test_escalating_opens_one_case(saver: PostgresSaver, config: RunnableConfig)
     assert result["case_ref"] == "case-1"
 
 
-def test_clearing_opens_nothing(saver: PostgresSaver, config: RunnableConfig) -> None:
+def test_clearing_opens_nothing(
+    build_graph: Release, saver: PostgresSaver, config: RunnableConfig
+) -> None:
     bank = FakeBank()
     graph = build_graph(bank, saver)
     graph.invoke({"alert_id": "alert-1"}, config)
@@ -42,7 +55,9 @@ def test_clearing_opens_nothing(saver: PostgresSaver, config: RunnableConfig) ->
     assert graph.get_state(config).next == ()
 
 
-def test_unknown_decision_is_rejected(saver: PostgresSaver, config: RunnableConfig) -> None:
+def test_unknown_decision_is_rejected_and_can_be_corrected(
+    build_graph: Release, saver: PostgresSaver, config: RunnableConfig
+) -> None:
     bank = FakeBank()
     graph = build_graph(bank, saver)
     graph.invoke({"alert_id": "alert-1"}, config)
@@ -51,6 +66,18 @@ def test_unknown_decision_is_rejected(saver: PostgresSaver, config: RunnableConf
         graph.invoke(Command(resume="maybe"), config)
 
     assert bank.opened == []
+    assert graph.get_state(config).next == ("analyst_check",)
+    graph.invoke(Command(resume="escalate"), config)
+    assert bank.opened == [{"alert_id": "alert-1", "risk": "medium"}]
+
+
+@pytest.mark.parametrize(("old", "new"), list(permutations(RELEASES.values())))
+def test_a_case_paused_on_one_agent_finishes_on_the_other(
+    old: Release, new: Release, config: RunnableConfig
+) -> None:
+    pause_case(config, old)
+
+    assert resume_case(config, new).outcome is Outcome.COMPLETED
 
 
 @pytest.mark.parametrize(
