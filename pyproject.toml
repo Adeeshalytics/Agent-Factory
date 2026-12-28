@@ -19,7 +19,7 @@ dependencies = [
 ]
 
 [dependency-groups]
-dev = ["mypy==2.5.0", "pytest==9.2.0", "types-pyyaml==6.0.12.20261226"]
+dev = ["jsonschema==4.26.0", "mypy==2.5.0", "pytest==9.2.0", "types-pyyaml==6.0.12.20261226"]
 
 [project.scripts]
 forge = "forge.cli:app"

@@ -9,8 +9,8 @@ from dataclasses import dataclass
 from importlib.util import find_spec
 from pathlib import Path
 
-from forge.generate.bind import bind
-from forge.generate.contracts import load_contracts
+from forge.generate.bind import Bound, bind
+from forge.generate.contracts import Contract, Schema, contract_of, load_tools
 from forge.generate.render import render
 from forge.spec.load import load_spec
 from forge.spec.normal import NormalSpec
@@ -38,18 +38,50 @@ class Built:
     notes: list[str]
 
 
-def generate(path: Path) -> Built:
+@dataclass(frozen=True)
+class Design:
+    """A spec that an agent can be built from, with the tools it uses."""
+
+    spec: NormalSpec
+    tools: dict[str, Schema]
+    contracts: dict[str, Contract]
+    bound: Bound
+    folder: Path
+
+
+def design(path: Path) -> Design:
     spec = load_spec(path)
     _stop_on([*_unsupported(spec), *_name_problems(spec, path.parent)])
-    contracts, problems = load_contracts(spec, path.parent)
+    tools, problems = load_tools(spec, path.parent)
     _stop_on(problems)
+    contracts = {name: contract_of(tool) for name, tool in tools.items()}
     bound = bind(spec, contracts)
     _stop_on(bound.problems)
+    return Design(spec, tools, contracts, bound, path.parent / package_name(spec))
 
-    texts = render(spec, _read_prompts(spec, path.parent), contracts, bound)
-    folder = path.parent / package_name(spec)
-    _write(folder, {name: _with_header(spec, text) for name, text in texts.items()})
-    return Built(folder, sorted(texts), bound.notes)
+
+def generate(path: Path) -> Built:
+    agent = design(path)
+    texts = _texts(agent)
+    _write(agent.folder, texts)
+    return Built(agent.folder, sorted(texts), agent.bound.notes)
+
+
+def outdated(agent: Design) -> list[str]:
+    """Generated files that are missing or differ from what the spec gives now."""
+    return [name for name, text in _texts(agent).items() if _on_disk(agent.folder / name) != text]
+
+
+def _texts(agent: Design) -> dict[str, str]:
+    prompts = _read_prompts(agent.spec, agent.folder.parent)
+    texts = render(agent.spec, prompts, agent.contracts, agent.bound)
+    return {name: _with_header(agent.spec, text) for name, text in texts.items()}
+
+
+def _on_disk(path: Path) -> str | None:
+    if not path.is_file():
+        return None
+    return path.read_bytes().decode("utf-8", errors="replace").replace("\r\n", "\n")
 
 
 def package_name(spec: NormalSpec) -> str:
@@ -120,7 +152,7 @@ def _write(folder: Path, texts: dict[str, str]) -> None:
     problems = []
     old = []
     for path in sorted(folder.glob("*.py")):
-        text = path.read_bytes().decode("utf-8", errors="replace").replace("\r\n", "\n")
+        text = _on_disk(path) or ""
         header = HEADER_PATTERN.match(text)
         if header is None:
             if path.name in texts:

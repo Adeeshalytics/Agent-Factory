@@ -52,7 +52,7 @@ def bind(spec: NormalSpec, contracts: dict[str, Contract]) -> Bound:
     if bound.problems:
         return bound
 
-    ready = _always_set(spec, contracts)
+    ready = always_set(spec, contracts)
     for step in in_order(spec):
         if isinstance(step, ToolsStep):
             bound.calls[step.id] = list(_calls(step, spec, contracts, ready[step.id], bound))
@@ -60,7 +60,7 @@ def bind(spec: NormalSpec, contracts: dict[str, Contract]) -> Bound:
         if isinstance(step, ApprovalStep):
             tools = [n for n, tool in sorted(spec.tools.items()) if tool.approval == step.id]
             if tools:
-                names = {n for tool in tools for n in _bindable(contracts[tool], spec)}
+                names = {n for tool in tools for n in bindable(contracts[tool], spec)}
                 bound.shown[step.id] = [
                     Input(n, n in ready[step.id]) for n in sorted(names - set(step.output))
                 ]
@@ -72,9 +72,15 @@ def bind(spec: NormalSpec, contracts: dict[str, Contract]) -> Bound:
 def _contract_problems(spec: NormalSpec, contracts: dict[str, Contract]) -> Iterator[str]:
     kinds = {name: kind_of_field(f) for name, f in spec.state.items()}
     for name, contract in sorted(contracts.items()):
-        if spec.tools[name].access == "write" and KEY not in contract.inputs:
+        writes = spec.tools[name].access == "write"
+        if writes and KEY not in contract.inputs:
             yield (
                 f'write tool "{name}" takes no "{KEY}", so a retry after a crash could write twice'
+            )
+        if not writes and KEY in contract.inputs:
+            yield (
+                f'"{name}" takes an "{KEY}", which only a write needs: '
+                "give it access: write and an approval"
             )
         for given in sorted(contract.inputs):
             if given == KEY:
@@ -104,7 +110,7 @@ def _calls(
     for name in step.use:
         contract = contracts[name]
         inputs = []
-        for given in _bindable(contract, spec):
+        for given in bindable(contract, spec):
             if given in contract.required and given not in ready:
                 bound.problems.append(
                     f'"{name}" needs "{given}", which may not be set when "{step.id}" runs: '
@@ -121,15 +127,15 @@ def _calls(
             sorted(saved & contract.certain),
             sorted(saved - contract.certain),
         )
-        ready = _ready_after(ready, contract, spec)
+        ready = ready_after(ready, contract, spec)
         touched |= saved
 
 
-def _bindable(contract: Contract, spec: NormalSpec) -> list[str]:
+def bindable(contract: Contract, spec: NormalSpec) -> list[str]:
     return sorted((contract.inputs.keys() & spec.state.keys()) - {KEY})
 
 
-def _ready_after(ready: set[str], contract: Contract, spec: NormalSpec) -> set[str]:
+def ready_after(ready: set[str], contract: Contract, spec: NormalSpec) -> set[str]:
     """A result that may be missing clears its field, unless the field has a default."""
     defaults = {name for name, f in spec.state.items() if f.default is not None}
     cleared = contract.outputs.keys() - contract.certain - defaults
@@ -142,11 +148,20 @@ def _writes(step: Step, contracts: dict[str, Contract]) -> set[str]:
     return set(step.output) if isinstance(step, LlmStep | CodeStep | ApprovalStep) else set()
 
 
-def _always_set(spec: NormalSpec, contracts: dict[str, Contract]) -> dict[str, set[str]]:
-    """For each step, the fields that have a value on every path that leads to it."""
-    given = {n for n, f in spec.state.items() if f.required or f.default is not None}
+def always_set(
+    spec: NormalSpec,
+    contracts: dict[str, Contract],
+    start: str | None = None,
+    given: set[str] | None = None,
+) -> dict[str, set[str]]:
+    """For each step, the fields that have a value on every path that leads to it.
+
+    A case can also start in the middle, with the fields it has by then.
+    """
+    if given is None:
+        given = {n for n, f in spec.state.items() if f.required or f.default is not None}
     ready = {name: set(spec.state) for name in spec.steps}
-    ready[spec.start] = given
+    ready[start or spec.start] = set(given)
     changed = True
     while changed:
         changed = False
@@ -154,7 +169,7 @@ def _always_set(spec: NormalSpec, contracts: dict[str, Contract]) -> dict[str, s
             if isinstance(step, ToolsStep):
                 leaves_with = ready[step.id]
                 for tool in step.use:
-                    leaves_with = _ready_after(leaves_with, contracts[tool], spec)
+                    leaves_with = ready_after(leaves_with, contracts[tool], spec)
             else:
                 leaves_with = ready[step.id] | _writes(step, contracts)
             for after in _after(step):
@@ -168,15 +183,15 @@ def _changes_after(
     gate: ApprovalStep, tool: str, spec: NormalSpec, contracts: dict[str, Contract]
 ) -> Iterator[str]:
     """Steps that can still change what a write sends once the analyst has agreed to it."""
-    sent = set(_bindable(contracts[tool], spec)) - set(gate.output)
-    between = _reachable(gate.id, spec, stop=gate.id)
+    sent = set(bindable(contracts[tool], spec)) - set(gate.output)
+    between = reachable(gate.id, spec, stop=gate.id)
     for name in between:
         step = spec.steps[name]
         if isinstance(step, ToolsStep) and tool in step.use:
             changed = {
                 n for t in step.use[: step.use.index(tool)] for n in contracts[t].outputs
             } & sent
-        elif any(tool in _used(spec.steps[n]) for n in _reachable(name, spec, stop=gate.id)):
+        elif any(tool in _used(spec.steps[n]) for n in reachable(name, spec, stop=gate.id)):
             changed = _writes(step, contracts) & sent
         else:
             continue
@@ -191,7 +206,7 @@ def _used(step: Step) -> list[str]:
     return step.use if isinstance(step, ToolsStep) else []
 
 
-def _reachable(start: str, spec: NormalSpec, stop: str) -> list[str]:
+def reachable(start: str, spec: NormalSpec, stop: str | None = None) -> list[str]:
     """Every step that can run after this one, without passing the one to stop at."""
     found: list[str] = []
     queue = [start]

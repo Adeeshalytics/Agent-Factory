@@ -12,9 +12,9 @@ Edit = Callable[[str, str, str], None]
 
 @pytest.fixture
 def demo(tmp_path: Path) -> Path:
-    """A copy of the demo agent, without its generated package."""
+    """A copy of the demo agent, without its generated package and locks."""
     folder = tmp_path / "demo"
-    shutil.copytree(AGENT, folder, ignore=shutil.ignore_patterns("fraud_triage"))
+    shutil.copytree(AGENT, folder, ignore=shutil.ignore_patterns("fraud_triage", "releases"))
     return folder
 
 

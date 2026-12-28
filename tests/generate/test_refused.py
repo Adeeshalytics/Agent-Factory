@@ -46,6 +46,12 @@ REFUSED = {
         "customer: {type: string}",
         '"get_customer" returns a "customer" of another type than the state field',
     ),
+    "write tool called a read": (
+        SPEC,
+        "access: write, approval: analyst_check",
+        "access: read",
+        '"open_case" takes an "idempotency_key", which only a write needs',
+    ),
     "unknown tool": (
         BANK,
         '"name": "open_case"',

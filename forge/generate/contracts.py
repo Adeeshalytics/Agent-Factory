@@ -74,8 +74,9 @@ def kind_of_schema(schema: Schema, root: Schema) -> Kind:
     return Kind(frozenset(names - {"null"}), None, "null" in names)
 
 
-def load_contracts(spec: NormalSpec, folder: Path) -> tuple[dict[str, Contract], list[str]]:
-    contracts: dict[str, Contract] = {}
+def load_tools(spec: NormalSpec, folder: Path) -> tuple[dict[str, Schema], list[str]]:
+    """The tools the spec uses, as their servers described them."""
+    tools: dict[str, Schema] = {}
     problems: list[str] = []
     for server in sorted({tool.server for tool in spec.tools.values()}):
         path = folder / "tools" / f"{server}.json"
@@ -93,11 +94,11 @@ def load_contracts(spec: NormalSpec, folder: Path) -> tuple[dict[str, Contract],
             if tool.name not in listed:
                 problems.append(f'the server "{server}" has no tool "{tool.name}"')
                 continue
-            contracts[tool.name] = _contract(listed[tool.name])
-    return contracts, problems
+            tools[tool.name] = listed[tool.name]
+    return tools, problems
 
 
-def _contract(tool: dict[str, Any]) -> Contract:
+def contract_of(tool: Schema) -> Contract:
     takes, returns = tool["inputSchema"], tool.get("outputSchema") or {}
     inputs = {n: kind_of_schema(s, takes) for n, s in takes.get("properties", {}).items()}
     outputs = {n: kind_of_schema(s, returns) for n, s in returns.get("properties", {}).items()}
