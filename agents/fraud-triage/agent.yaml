@@ -1,6 +1,6 @@
 apiVersion: agent/v1
 name: fraud-triage
-version: 1.0.1
+version: 1.0.2
 
 model:
   provider: fake

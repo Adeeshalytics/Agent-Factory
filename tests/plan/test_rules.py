@@ -298,6 +298,18 @@ RULES = {
         {"assess": 1},
         narrow("note", {"type": "string"}),
     ),
+    "field that callers send removed": Rule(
+        lambda parts: None,
+        [(BREAKING, 'state field "channel" removed')],
+        MAJOR,
+        before=narrow("channel", {"type": "string", "required": True}),
+    ),
+    "field no longer taken from callers": Rule(
+        narrow("channel", {"type": "string"}),
+        [(BREAKING, 'state field "channel" is no longer required')],
+        MAJOR,
+        before=narrow("channel", {"type": "string", "required": True}),
+    ),
     "optional field added": Rule(
         narrow("note", {"type": "string"}), [(SAFE, 'state field "note" added')], MINOR
     ),
@@ -450,6 +462,53 @@ def test_rule(name: str) -> None:
     assert (plan.needed or PATCH) is rule.needs
 
 
+# The old release finishes its own cases, but callers and tool servers are shared.
+STILL_BREAKING = {
+    "field renamed",  # The tool result it comes from is renamed too.
+    "field that callers send removed",
+    "field no longer taken from callers",
+    "required field added",
+    "field made required",
+    "tool gains a required input",
+    "optional input made required",
+    "tool accepts less",
+    "tool loses an output",
+    "output may be missing",
+    "API scope changed",
+}
+
+
+@pytest.mark.parametrize("name", RULES)
+def test_rule_side_by_side(name: str) -> None:
+    rule = RULES[name]
+    old, new = release(rule.before), release(rule.change)
+    in_place = compare(old, new, rule.paused)
+
+    plan = compare(old, new, rule.paused, side_by_side=True)
+
+    assert plan.has(BREAKING) == (name in STILL_BREAKING)
+    # Callers see the same release either way, so the version says the same.
+    assert plan.needed == in_place.needed
+    assert len(plan.findings) == len(in_place.findings)
+
+
+def test_an_answer_that_is_gone_may_still_be_sent_to_a_new_case() -> None:
+    def answers(*values: str) -> Change:
+        def change(parts: Parts) -> None:
+            parts.state["verdict"] = {"type": "enum", "values": list(values)}
+            parts.step("analyst_check")["output"] = ["verdict"]
+            routes = {"escalate": "open_case"}
+            parts.step("analyst_check")["routes"] = {v: routes.get(v, "end") for v in values}
+
+        return change
+
+    old, new = release(answers("clear", "escalate")), release(answers("dismiss", "escalate"))
+    for side_by_side, verdict in ((False, BREAKING), (True, WARNING)):
+        plan = compare(old, new, side_by_side=side_by_side)
+        said = [f.verdict for f in plan.findings if "answer" in f.message]
+        assert verdict in said, plan.findings
+
+
 def test_a_write_can_never_lose_its_approval() -> None:
     """The validator lets this through, because a read needs no approval."""
 
@@ -470,6 +529,7 @@ def test_a_write_can_never_lose_its_approval() -> None:
 
     assert plan.findings[0].verdict is BLOCKED
     assert plan.findings[0].message == "write tool open_case loses its approval step"
+    assert compare(old.release(), parts.release(), side_by_side=True).has(BLOCKED)
 
 
 def test_a_plan_counts_the_cases_it_would_strand() -> None:

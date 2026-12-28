@@ -1,4 +1,4 @@
-"""The web service around one release of an agent."""
+"""The web service around one release of an agent. Callers reach it through the router."""
 
 import hmac
 from collections.abc import Mapping
@@ -18,11 +18,26 @@ class Answer(BaseModel):
     answer: str
 
 
-class Intake(BaseModel):
+class Opening(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
-    open: bool
-    # The release the caller means to open or close.
-    release: str
+    # The release that is replaced, if there is one.
+    after: str | None = None
+    # Whether to take over its waiting cases, or to leave them where they are.
+    take_cases: bool = False
+
+
+def admin_only(token: str) -> Any:
+    def check(authorization: Annotated[str, Header()] = "") -> None:
+        if not hmac.compare_digest(authorization.encode(), f"Bearer {token}".encode()):
+            raise HTTPException(401, "the admin token is missing or wrong")
+
+    return Depends(check)
+
+
+def refused(request: Request, error: Exception) -> JSONResponse:
+    assert isinstance(error, Refused)
+    headers = {"Retry-After": "5"} if error.status == 503 else None
+    return JSONResponse({"detail": str(error)}, error.status, headers)
 
 
 def create_app(
@@ -33,11 +48,7 @@ def create_app(
     admin_token: str,
 ) -> FastAPI:
     app = FastAPI(title=lock["spec"]["name"], version=lock["spec"]["version"])
-
-    @app.exception_handler(Refused)
-    def refused(request: Request, error: Refused) -> JSONResponse:
-        headers = {"Retry-After": "5"} if error.status == 503 else None
-        return JSONResponse({"detail": str(error)}, error.status, headers)
+    app.add_exception_handler(Refused, refused)
 
     @app.get("/health")
     def health() -> dict[str, str]:
@@ -69,31 +80,26 @@ def create_app(
     def retry(case: str) -> dict[str, Any]:
         return cases.retry(case)
 
-    def admin_only(authorization: Annotated[str, Header()] = "") -> None:
-        if not hmac.compare_digest(authorization.encode(), f"Bearer {admin_token}".encode()):
-            raise HTTPException(401, "the admin token is missing or wrong")
+    admin = APIRouter(prefix="/admin", dependencies=[admin_only(admin_token)])
 
-    admin = APIRouter(prefix="/admin", dependencies=[Depends(admin_only)])
-
-    @admin.get("/release")
+    @admin.get("/lock")
     def release() -> dict[str, Any]:
         return lock
 
-    @admin.get("/cases")
-    def unfinished(status: str | None = None) -> dict[str, Any]:
-        found = [case for case in cases.unfinished() if status in (None, case["status"])]
-        return {"release": lock["hash"], "open": cases.is_open(), "cases": found}
-
     @admin.get("/check")
-    def check() -> dict[str, list[str]]:
-        return {"problems": [*_tool_problems(servers, lock), *cases.lost()]}
+    def check(cases_of: str | None = None) -> dict[str, list[str]]:
+        lost = cases.lost(cases_of) if cases_of else []
+        return {"problems": [*_tool_problems(servers, lock), *lost]}
 
-    @admin.put("/intake")
-    def intake(wanted: Intake) -> dict[str, bool]:
-        if wanted.release != lock["hash"]:
-            raise Refused(409, "another release is running now")
-        cases.set_open(wanted.open)
-        return {"open": wanted.open}
+    @admin.post("/close")
+    def close() -> dict[str, str]:
+        cases.close()
+        return {"state": "closed"}
+
+    @admin.post("/open")
+    def open_(wanted: Opening) -> dict[str, str]:
+        cases.open(wanted.after, wanted.take_cases)
+        return {"state": "open"}
 
     app.include_router(admin)
     return app

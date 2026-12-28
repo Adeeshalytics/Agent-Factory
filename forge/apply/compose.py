@@ -1,9 +1,12 @@
 """Builds the image of a release and runs it with Docker Compose."""
 
+import hashlib
 import os
 import shutil
 import subprocess
 import tempfile
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 import forge
@@ -12,6 +15,7 @@ from forge.lock.release import Release
 
 LABEL = "agent.release"
 ROOT = Path(forge.__file__).parent.parent
+DOCKERFILE = Path("deploy") / "agent.Dockerfile"
 SHARED = ("pyproject.toml", "uv.lock", "runtime")
 
 
@@ -20,55 +24,102 @@ class DeployError(Exception):
 
 
 class Compose:
-    """Runs the compose.yaml in the folder of the agent."""
+    """Runs the compose.yaml of the agent once for each release, and its router.yaml once."""
 
-    def __init__(self, folder: Path) -> None:
+    def __init__(self, folder: Path, agent: str) -> None:
         self._folder = folder
-        self._file = folder / "compose.yaml"
+        self._agent = agent
+        self._project = os.environ.get("AGENT_PROJECT", agent)
 
     def build(self, release: Release) -> None:
-        if self.has(release):
-            return
-        missing = [name for name in (*SHARED, "deploy") if not (ROOT / name).exists()]
-        if missing:
-            raise DeployError(f"{ROOT} has no {', '.join(missing)}: run forge from its repository")
         package = package_name(release.spec)
-        with tempfile.TemporaryDirectory() as name:
-            context = Path(name)
-            for shared in SHARED:
-                _copy(ROOT / shared, context / shared)
+        with _context() as context:
             _copy(self._folder / package, context / package)
             (context / "release.lock").write_text(release.to_text(), encoding="utf-8", newline="\n")
-            options = [f"--tag={image(release)}", f"--label={LABEL}={release.hash}"]
-            dockerfile = ROOT / "deploy" / "agent.Dockerfile"
-            _docker(
-                "build", "--quiet", *options, f"--build-arg=PACKAGE={package}",
-                f"--file={dockerfile}", str(context),
-            )  # fmt: skip
-
-    def has(self, release: Release) -> bool:
-        """Whether the image is here and was built from exactly this release."""
-        label = f'{{{{index .Config.Labels "{LABEL}"}}}}'
-        try:
-            return _docker("image", "inspect", f"--format={label}", image(release)) == release.hash
-        except DeployError:
-            return False
+            _build(context, image(release), release.hash, package)
 
     def is_deployed(self) -> bool:
-        return bool(self._compose("ps", "--all", "--quiet", release=None))
+        return bool(self._containers("label=com.docker.compose.service=router"))
+
+    def start_router(self) -> None:
+        """Start the router, or replace it if its code has changed since."""
+        with _context() as context:
+            digest = _digest(context)
+            name = f"agent-factory/router:{digest[:12]}"
+            _build(context, name, digest)
+        self._up("router.yaml", ROUTER_IMAGE=name, AGENT_NAME=self._agent)
 
     def start(self, release: Release) -> None:
-        """Replace whatever runs now, and wait until the new container answers."""
+        """Start a release next to whatever runs now, and wait until it answers."""
+        self._up("compose.yaml", **self._release(release.spec.version, image(release)))
+
+    def stop(self, version: str) -> None:
+        self._compose("compose.yaml", "down", **self._release(version, "none"))
+
+    def started(self) -> list[str]:
+        """The versions that have a container, running or not."""
+        return sorted(self._containers("label=agent.version"))
+
+    def _containers(self, condition: str) -> list[str]:
+        found = _docker(
+            "ps", "--all", f"--filter=label=agent.name={self._project}", f"--filter={condition}",
+            '--format={{.Label "agent.version"}};',
+        )  # fmt: skip
+        return [line.rstrip(";") for line in found.splitlines()]
+
+    def _release(self, version: str, image: str) -> dict[str, str]:
+        return {
+            "AGENT_VERSION": version,
+            "AGENT_SLOT": version.replace(".", "-"),
+            "AGENT_IMAGE": image,
+        }
+
+    def _up(self, file: str, **environment: str) -> None:
         try:
-            self._compose("up", "--detach", "--wait", "--wait-timeout=90", release=release)
+            self._compose(file, "up", "--detach", "--wait", "--wait-timeout=90", **environment)
         except DeployError as error:
-            said = self._compose("logs", "--no-log-prefix", "--tail=5", release=release)
+            said = self._compose(file, "logs", "--no-log-prefix", "--tail=5", **environment)
             raise DeployError(f"{error}\n{said}") from error
 
-    def _compose(self, *arguments: str, release: Release | None) -> str:
-        # Compose wants a value even for a command that does not use it.
-        name = image(release) if release else "none"
-        return _docker("compose", f"--file={self._file}", *arguments, AGENT_IMAGE=name)
+    def _compose(self, file: str, *arguments: str, **environment: str) -> str:
+        environment["AGENT_PROJECT"] = self._project
+        return _docker("compose", f"--file={self._folder / file}", *arguments, **environment)
+
+
+@contextmanager
+def _context() -> Iterator[Path]:
+    """A folder with everything a build needs, except the agent itself."""
+    missing = [name for name in (*SHARED, "deploy") if not (ROOT / name).exists()]
+    if missing:
+        raise DeployError(f"{ROOT} has no {', '.join(missing)}: run forge from its repository")
+    with tempfile.TemporaryDirectory() as name:
+        context = Path(name)
+        for shared in SHARED:
+            _copy(ROOT / shared, context / shared)
+        yield context
+
+
+def _digest(folder: Path) -> str:
+    digest = hashlib.sha256((ROOT / DOCKERFILE).read_bytes())
+    for path in sorted(folder.rglob("*")):
+        if path.is_file():
+            digest.update(path.relative_to(folder).as_posix().encode() + b"\0")
+            digest.update(path.read_bytes() + b"\0")
+    return digest.hexdigest()
+
+
+def _build(context: Path, name: str, label: str, package: str = "") -> None:
+    """Build an image, unless it is here already and was built from exactly the same."""
+    show = f'{{{{index .Config.Labels "{LABEL}"}}}}'
+    try:
+        if _docker("image", "inspect", f"--format={show}", name) == label:
+            return
+    except DeployError:
+        pass  # There is none yet.
+    _docker(
+        "build", "--quiet", f"--tag={name}", f"--label={LABEL}={label}",
+        f"--build-arg=PACKAGE={package}", f"--file={ROOT / DOCKERFILE}", str(context),
+    )  # fmt: skip
 
 
 def image(release: Release) -> str:

@@ -20,7 +20,8 @@ from examples.handwritten.fraud_agent import FakeBank
 from forge.lock.release import read_lock
 from runtime.models import FakeModel
 from runtime.service.app import create_app
-from runtime.service.cases import Cases, Pool, Refused
+from runtime.service.cases import Cases, Refused
+from runtime.service.store import Pool
 from tests.agents.releases import BankTools, fixed_rules
 from tests.conftest import DATABASE_URL
 from tests.plan.build import AGENT
@@ -58,14 +59,21 @@ class Bank(BankTools):
 class Running:
     """One release of an agent that no other test uses."""
 
-    def __init__(self, pool: Pool, agent: str, build: Callable[..., Any] = build_graph) -> None:
+    def __init__(
+        self,
+        pool: Pool,
+        agent: str,
+        build: Callable[..., Any] = build_graph,
+        version: str = "1.0.0",
+    ) -> None:
         self.bank = Bank()
+        self.version = version
         self.lock: dict[str, Any] = {
             "hash": "sha256:1",
             **read_lock(AGENT / "releases" / "1.0.0.lock").model_dump(mode="json"),
         }
         self.graph = build(self.bank, fixed_rules, PostgresSaver(pool))
-        self.cases = Cases(pool, self.graph, agent, "1.0.0")
+        self.cases = Cases(pool, self.graph, agent, version)
         self.cases.prepare()
         self.http = TestClient(create_app(self.cases, FIELDS, {}, self.lock, "secret"))
 
@@ -78,9 +86,8 @@ class Running:
     def answer(self, case: str, answer: str = "escalate") -> Any:
         return self.http.post(f"/v1/cases/{case}/decision", json={"answer": answer})
 
-    def intake(self, is_open: bool, release: str = "sha256:1") -> Any:
-        body = {"open": is_open, "release": release}
-        return self.http.put("/admin/intake", json=body, headers=TOKEN)
+    def admin(self, action: str, **body: Any) -> Any:
+        return self.http.post(f"/admin/{action}", json=body, headers=TOKEN)
 
 
 @pytest.fixture
@@ -91,7 +98,7 @@ def agent() -> str:
 @pytest.fixture
 def running(pool: Pool, agent: str) -> Running:
     release = Running(pool, agent)
-    release.cases.set_open(True)
+    release.cases.open()
     return release
 
 
@@ -114,7 +121,11 @@ def renamed(tools: Any, model: FakeModel, saver: PostgresSaver, *, moves: bool) 
         graph.add_node(review, nodes.analyst_check)
         routes: dict[Any, str] = {"clear": END, "escalate": file}
         graph.add_conditional_edges(review, nodes.after_analyst_check, routes)
-    graph.add_edge(START, "human_review")
+    graph.add_node("gather_context", nodes.gather_context)
+    graph.add_node("assess", nodes.assess)
+    graph.add_edge(START, "gather_context")
+    graph.add_edge("gather_context", "assess")
+    graph.add_edge("assess", "human_review")
     return graph.compile(checkpointer=saver)
 
 
@@ -149,34 +160,29 @@ def test_a_case_takes_only_what_it_requires(running: Running, given: dict[str, A
 
 def test_admin_needs_the_token(running: Running) -> None:
     for headers in ({}, {"Authorization": "Bearer wrong"}):
-        assert running.http.get("/admin/cases", headers=headers).status_code == 401
-        body = {"open": False, "release": "sha256:1"}
-        assert running.http.put("/admin/intake", json=body, headers=headers).status_code == 401
-    assert running.cases.is_open()
+        assert running.http.get("/admin/lock", headers=headers).status_code == 401
+        assert running.http.post("/admin/close", headers=headers).status_code == 401
+    running.pause()
 
 
-def test_a_new_agent_starts_closed(pool: Pool, agent: str) -> None:
+def test_a_new_release_takes_nothing_until_it_is_opened(pool: Pool, agent: str) -> None:
     release = Running(pool, agent)
 
-    refused = release.http.post("/v1/cases", json={"alert_id": "alert-1"})
-
-    assert (refused.status_code, refused.headers["Retry-After"]) == (503, "5")
+    assert release.http.post("/v1/cases", json={"alert_id": "alert-1"}).status_code == 421
+    release.cases.open()
+    release.pause()
 
 
 def test_closing_holds_back_new_cases_and_answers(running: Running) -> None:
     case = running.pause()
 
-    assert running.intake(False, release="sha256:other").status_code == 409
-    assert running.intake(False).status_code == 200
+    for _ in range(2):  # Closing twice is fine: an upgrade may be tried again.
+        assert running.admin("close").status_code == 200
 
-    assert running.http.post("/v1/cases", json={"alert_id": "alert-1"}).status_code == 503
+    refused = running.http.post("/v1/cases", json={"alert_id": "alert-1"})
+    assert (refused.status_code, refused.headers["Retry-After"]) == (503, "5")
     assert running.answer(case).status_code == 503
-    assert running.http.get("/admin/cases", headers=TOKEN).json() == {
-        "release": "sha256:1",
-        "open": False,
-        "cases": [{"id": case, "status": "paused", "step": "analyst_check"}],
-    }
-    running.intake(True)
+    assert running.admin("open").status_code == 200
     assert running.answer(case).json()["status"] == "finished"
 
 
@@ -189,9 +195,9 @@ def test_closing_waits_for_the_work_under_way(running: Running) -> None:
         time.sleep(0.01)
 
     with pytest.raises(Refused, match="1 cases are still running"):
-        running.cases.set_open(False, wait=0.2)
+        running.cases.close(wait=0.2)
     running.bank.hold.set()
-    running.cases.set_open(False)
+    running.cases.close()
 
     assert running.cases.unfinished() == []
     answering.join()
@@ -213,15 +219,17 @@ def test_a_failed_write_is_retried_with_the_same_key(running: Running) -> None:
 
 def test_a_release_refuses_a_case_it_would_lose(running: Running, pool: Pool, agent: str) -> None:
     case = running.pause()
-    after = Running(pool, agent, lambda *parts: renamed(*parts, moves=False))
+    after = Running(pool, agent, lambda *parts: renamed(*parts, moves=False), "2.0.0")
 
+    [problem] = after.cases.lost("1.0.0")
+    assert problem == f'case {case} waits at "analyst_check", which this release does not know'
+    # Even if somebody hands it over all the same.
+    running.cases.close()
+    after.cases.open(after="1.0.0", take_cases=True)
     refused = after.answer(case)
 
     assert (refused.status_code, "does not know the step" in refused.text) == (409, True)
-    [problem] = after.cases.lost()
-    assert problem == f'case {case} waits at "analyst_check", which this release does not know'
-    # Nothing was lost: the old release still finishes it.
-    assert running.answer(case).json()["status"] == "finished"
+    assert after.http.get(f"/v1/cases/{case}").json()["status"] == "paused"
 
 
 def test_old_names_carry_paused_cases_and_failed_writes(
@@ -231,8 +239,10 @@ def test_old_names_carry_paused_cases_and_failed_writes(
     running.bank.fail = True
     running.answer(failed)
     [key] = running.bank.keys
-    after = Running(pool, agent, lambda *parts: renamed(*parts, moves=True))
-    assert after.cases.lost() == []
+    after = Running(pool, agent, lambda *parts: renamed(*parts, moves=True), "2.0.0")
+    assert after.cases.lost("1.0.0") == []
+    running.cases.close()
+    after.cases.open(after="1.0.0", take_cases=True)
 
     assert after.answer(paused).json()["status"] == "finished"
     assert after.http.post(f"/v1/cases/{failed}/retry").json()["status"] == "finished"

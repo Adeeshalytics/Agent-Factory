@@ -15,14 +15,17 @@ Early. What exists today:
   [generated fraud agent](agents/fraud-triage/fraud_triage) passes the same tests as the hand-written one.
 - A lock file for each release, and a check that compares two releases with
   [fixed rules](docs/upgrade-rules.md). The tests compare its predictions with cases that were really paused.
-- A web service around each release, and an upgrade command that counts the waiting cases, switches releases and
-  goes back if the new one fails its smoke test. One test upgrades an agent in Docker while 12 cases wait.
+- A web service around each release, and an upgrade command that counts the waiting cases, tests the new release next
+  to the old one and only then switches. One test upgrades an agent in Docker while 12 cases wait.
+- A router that sends each case to the release recorded on it. A change that would lose paused cases can run side by
+  side with the old release, which finishes its own cases and shuts down.
 - An MCP server with the bank's three tools, and a Spring Boot mock bank behind it.
 - A hand-written agent and a test suite that upgrades it while cases are paused. The
   [measured results](docs/langgraph-resume-behaviour.md) show which changes strand a case.
 
 The upgrade check does not test behaviour yet, and the service has no sign-in for callers and runs as a single
-process. The generator refuses `context` and `agent` steps for now, and the limits under `guardrails` and `api` are not enforced; `redact` is.
+process per release. The generator refuses `context` and `agent` steps for now, and the limits under `guardrails` and
+`api` are not enforced; `redact` is.
 
 ## Check a spec
 
@@ -99,8 +102,26 @@ moves:
   - {from: analyst_check, to: human_review}
 ```
 
-`apply` closes the agent during the switch. [What it does at each step](docs/upgrade-rules.md#what-forge-apply-does)
-and what happens if that step fails is listed with the rules.
+Some changes cannot be declared, such as a field that no longer allows a value which paused cases hold. Then both
+releases can run until the old one has finished its cases:
+
+```sh
+uv run forge plan agents/fraud-triage/agent.yaml --url http://127.0.0.1:58100 --side-by-side --out plan.json
+uv run forge apply plan.json
+uv run forge status http://127.0.0.1:58100
+```
+
+```text
+1.0.2     draining  6 at "analyst_check"
+2.0.0     open      1 at "analyst_check"
+```
+
+[What `apply` does at each step](docs/upgrade-rules.md#what-forge-apply-does), and what happens if that step fails, is
+listed with the rules. To remove the agent and its router, but keep its cases:
+
+```sh
+docker rm -f $(docker ps -aq --filter label=agent.name=fraud-triage)
+```
 
 ## Run the tests
 
