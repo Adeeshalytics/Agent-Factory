@@ -95,8 +95,6 @@ def _stop_on(problems: list[str]) -> None:
 
 def _unsupported(spec: NormalSpec) -> Iterator[str]:
     """Valid in a spec, but leaving it out in silence would build a different agent."""
-    if spec.moves:
-        yield '"moves" cannot be generated yet'
     if spec.context.features or spec.context.documents:
         yield '"context" cannot be generated yet'
     if any(step.type == "agent" for step in spec.steps.values()):

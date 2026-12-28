@@ -64,12 +64,6 @@ REFUSED = {
         '"key": {',
         'write tool "open_case" takes no "idempotency_key"',
     ),
-    "declared rename": (
-        SPEC,
-        "guardrails:",
-        "moves: [{from: old_check, to: analyst_check}]\nguardrails:",
-        '"moves" cannot be generated yet',
-    ),
     "context": (
         SPEC,
         "guardrails:",

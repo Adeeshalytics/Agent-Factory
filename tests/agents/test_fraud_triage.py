@@ -1,6 +1,7 @@
 from itertools import permutations
 
 import pytest
+from fraud_triage.extensions.fake_model import ANSWERS
 from langchain_core.runnables import RunnableConfig
 from langgraph.checkpoint.postgres import PostgresSaver
 from langgraph.types import Command
@@ -92,3 +93,4 @@ def test_a_case_paused_on_one_agent_finishes_on_the_other(
 )
 def test_risk_scoring(transactions: list[Transaction], expected: str) -> None:
     assert score_risk(transactions) == expected
+    assert ANSWERS["assess"]({"transactions": transactions}) == {"risk": expected}

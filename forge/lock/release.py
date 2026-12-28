@@ -92,9 +92,17 @@ def write_lock(path: Path) -> tuple[Path, Release]:
 
 def read_lock(path: Path) -> Release:
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
+        text = path.read_text(encoding="utf-8")
     except OSError as error:
         raise LockError(f"{path}: cannot read the file: {error.strerror}") from error
+    except UnicodeDecodeError as error:
+        raise LockError(f"{path} is not a lock file") from error
+    return parse_lock(text, str(path))
+
+
+def parse_lock(text: str, path: str) -> Release:
+    try:
+        data = json.loads(text)
     except ValueError as error:
         raise LockError(f"{path} is not a lock file") from error
     if not isinstance(data, dict) or data.get("format") != FORMAT:

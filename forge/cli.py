@@ -10,6 +10,9 @@ import typer
 from typer.core import TyperGroup
 from typer.exceptions import TyperException
 
+from forge.apply.agent import AgentError, RunningAgent
+from forge.apply.compose import Compose, DeployError
+from forge.apply.upgrade import ApplyError, NewPlanNeeded, SavedPlan, apply, findings_of, locked
 from forge.generate.build import GenerateError, generate
 from forge.generate.contracts import fetch
 from forge.lock.release import (
@@ -26,6 +29,10 @@ from forge.spec.load import SpecError, load_spec
 from runtime.tools import cause
 
 FAILED, BLOCKED, WARNINGS = 1, 2, 3
+
+# The value the demo's compose.yaml falls back to. A real agent sets ADMIN_TOKEN.
+LOCAL_TOKEN = "local-admin"
+Token = Annotated[str, typer.Option(envvar="ADMIN_TOKEN", help="Admin token of the running agent")]
 
 
 class Commands(TyperGroup):
@@ -138,30 +145,88 @@ def plan_command(
         Path | None,
         typer.Option("--from", help="Lock file to compare with, instead of the latest"),
     ] = None,
+    url: Annotated[
+        str | None,
+        typer.Option(help="Address of the running agent, to compare with it and count its cases"),
+    ] = None,
+    out: Annotated[
+        Path | None, typer.Option(help="Save the plan here for forge apply. Needs --url")
+    ] = None,
+    token: Token = LOCAL_TOKEN,
     accept_warnings: Annotated[
         bool, typer.Option("--accept-warnings", help="Exit with 0 if there are only warnings")
     ] = False,
 ) -> None:
     """Show what an upgrade would break. Exits with 0 if safe, 2 if blocked, 3 on warnings."""
+    if (from_ and url) or (out and not url):
+        raise typer.BadParameter("use --from or --url, not both, and --out only with --url")
     try:
         release = current(spec)
-        old = read_lock(from_) if from_ else earlier(spec.parent, release)
-        if old is None:
-            typer.echo(f"{release.title} is the first release: there is nothing to compare with")
-            return
-        plan = compare(old, release)
-    except (SpecError, GenerateError, LockError, ValueError) as error:
+        waiting = None
+        if url and Compose(spec.parent).is_deployed():
+            agent = RunningAgent(url, token)
+            old, waiting = agent.release(), agent.waiting()
+        elif url:
+            old = None
+        else:
+            old = read_lock(from_) if from_ else earlier(spec.parent, release)
+        plan = compare(old, release, waiting) if old else None
+    except (SpecError, GenerateError, LockError, AgentError, DeployError, ValueError) as error:
         typer.echo(str(error), err=True)
         raise typer.Exit(FAILED) from None
-    _show(plan)
-    if plan.is_blocked:
-        raise typer.Exit(BLOCKED)
+    if plan is None:
+        typer.echo(f"{release.title} is the first release: there is nothing to compare with")
+    else:
+        _show(plan, waiting)
+        if plan.is_blocked:
+            raise typer.Exit(BLOCKED)
+    if url and out:
+        SavedPlan(
+            spec=spec.resolve().as_posix(),
+            url=url,
+            new=release.hash,
+            old=old.hash if old else None,
+            findings=findings_of(plan),
+        ).write(out)
+        typer.echo(f"\nSaved in {out}. Nothing has changed yet: run forge apply {out}")
+    if plan is None:
+        return
     if plan.needs_a_look and not accept_warnings:
         raise typer.Exit(WARNINGS)
 
 
-def _show(plan: Plan) -> None:
-    typer.echo(f"{plan.old.title} -> {plan.new.spec.version}\n")
+@app.command(name="apply")
+def apply_command(
+    plan: Annotated[Path, typer.Argument(help="Plan saved by forge plan --out")],
+    accept_warnings: Annotated[
+        bool, typer.Option("--accept-warnings", help="Apply a plan that has warnings")
+    ] = False,
+    token: Token = LOCAL_TOKEN,
+) -> None:
+    """Replace the running release, or go back to it if anything goes wrong."""
+    try:
+        saved = SavedPlan.read(plan)
+        if not accept_warnings and any(verdict != "SAFE" for verdict, _ in saved.findings):
+            typer.echo("the plan has warnings: look at them, then add --accept-warnings", err=True)
+            raise typer.Exit(WARNINGS)
+        spec = Path(saved.spec)
+        apply(saved, locked(spec), RunningAgent(saved.url, token), Compose(spec.parent), typer.echo)
+    except NewPlanNeeded as error:
+        typer.echo(f"{error}: run forge plan again", err=True)
+        raise typer.Exit(BLOCKED) from None
+    except (
+        SpecError, GenerateError, LockError, AgentError, DeployError, ApplyError
+    ) as error:  # fmt: skip
+        typer.echo(str(error), err=True)
+        raise typer.Exit(FAILED) from None
+
+
+def _show(plan: Plan, waiting: dict[str, int] | None = None) -> None:
+    typer.echo(f"{plan.old.title} -> {plan.new.spec.version}")
+    if waiting is not None:
+        places = ", ".join(f'{count} at "{step}"' for step, count in waiting.items())
+        typer.echo(f"Waiting cases: {places or 'none'}")
+    typer.echo()
     for finding in plan.findings:
         typer.echo(f"{finding.verdict.value:<11}{finding.message}")
         if finding.reason:

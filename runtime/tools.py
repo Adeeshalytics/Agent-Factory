@@ -16,6 +16,32 @@ class McpServer:
         self._url = url
         self._timeout = timeout
 
+    def tools(self) -> list[dict[str, Any]]:
+        """What each tool takes and returns, by name."""
+        return asyncio.run(self._tools())
+
+    async def _tools(self) -> list[dict[str, Any]]:
+        tools = []
+        async with Client(
+            self._url, read_timeout_seconds=self._timeout, keep_open_on_network_error=True
+        ) as client:
+            cursor = None
+            while True:
+                page = await client.list_tools(cursor=cursor)
+                tools += page.tools
+                cursor = page.next_cursor
+                if cursor is None:
+                    break
+        return [
+            {
+                "name": tool.name,
+                "description": tool.description or "",
+                "inputSchema": tool.input_schema,
+                "outputSchema": tool.output_schema,
+            }
+            for tool in sorted(tools, key=lambda tool: tool.name)
+        ]
+
     def call(self, tool: str, arguments: dict[str, Any]) -> Any:
         """The structured result of a tool. Inputs without a value are left out."""
         given = {name: value for name, value in arguments.items() if value is not None}

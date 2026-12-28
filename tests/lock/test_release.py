@@ -1,4 +1,5 @@
 import json
+import re
 import shutil
 from pathlib import Path
 
@@ -17,7 +18,9 @@ AGENT = Path("agents/fraud-triage")
 def generated(tmp_path_factory: pytest.TempPathFactory) -> Path:
     folder = tmp_path_factory.mktemp("agent") / "demo"
     shutil.copytree(AGENT, folder, ignore=shutil.ignore_patterns("fraud_triage", "releases"))
-    generate(folder / "agent.yaml")
+    spec = folder / "agent.yaml"
+    spec.write_text(re.sub(r"(?m)^version: .*", "version: 1.0.0", spec.read_text()))
+    generate(spec)
     return folder
 
 
@@ -140,7 +143,7 @@ def test_locking_a_breaking_release_does_not_hide_the_break(spec: Path) -> None:
         ("name: fixed-rules", "name: other", "1.0.1", 3, "Nothing has tested that yet"),
         ("analyst_check", "human_review", "2.0.0", 2, "Result: BLOCKED"),
         ("next: assess", "next: nowhere", "1.0.1", 1, ""),
-        ("guardrails:", "moves: [{from: a, to: assess}]\nguardrails:", "1.0.1", 1, ""),
+        ("guardrails:", "context: {features: [a]}\nguardrails:", "1.0.1", 1, ""),
     ],
 )
 def test_plan_exit_codes(
@@ -192,8 +195,9 @@ def test_a_wrong_command_does_not_look_like_a_blocked_upgrade(arguments: list[st
 
 
 def test_the_committed_lock_belongs_to_the_committed_agent() -> None:
-    lock = read_lock(AGENT / "releases" / "1.0.0.lock")
+    release = current(AGENT / "agent.yaml")
+    lock = read_lock(AGENT / "releases" / f"{release.spec.version}.lock")
 
-    assert lock.spec == current(AGENT / "agent.yaml").spec
+    assert lock.spec == release.spec
     listed = json.loads((AGENT / "tools" / "bank.json").read_text())["tools"]
     assert lock.tools == {tool["name"]: tool for tool in listed}
