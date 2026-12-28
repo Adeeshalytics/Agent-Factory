@@ -11,6 +11,14 @@ from runtime.models import Model
 from .nodes import Nodes
 from .state import State
 from .tools import Tools
+{% macro ways_out(name, step) %}
+{% if step.type == "approval" %}
+    graph.add_conditional_edges({{ name | literal }}, nodes.after_{{ step.id }}, {
+{%- for answer in step.routes | sort %}{{ answer | literal }}: {{ target(step.routes[answer]) }}, {% endfor %}})
+{% else %}
+    graph.add_edge({{ name | literal }}, {{ target(step.next) }})
+{% endif %}
+{% endmacro %}
 {% macro target(name) %}{% if name == end %}END{% else %}{{ name | literal }}{% endif %}{% endmacro %}
 
 
@@ -24,11 +32,14 @@ def build_graph(
 {% endfor %}
     graph.add_edge(START, {{ spec.start | literal }})
 {% for step in steps %}
-{% if step.type == "approval" %}
-    graph.add_conditional_edges({{ step.id | literal }}, nodes.after_{{ step.id }}, {
-{%- for answer in step.routes | sort %}{{ answer | literal }}: {{ target(step.routes[answer]) }}, {% endfor %}})
-{% else %}
-    graph.add_edge({{ step.id | literal }}, {{ target(step.next) }})
+{{ ways_out(step.id, step) }}
+{%- endfor %}
+{% if spec.moves %}
+
+    # Old names. A case saved under one wakes up here and goes on as the new step.
+{% for old in spec.moves | sort %}
+    graph.add_node({{ old | literal }}, nodes.{{ spec.moves[old] }})
+{{ ways_out(old, spec.steps[spec.moves[old]]) }}
+{%- endfor %}
 {% endif %}
-{% endfor %}
     return graph.compile(checkpointer=checkpointer)

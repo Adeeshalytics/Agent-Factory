@@ -1,15 +1,13 @@
 """What each tool takes and returns, saved from its MCP server so a build needs no network."""
 
-import asyncio
 import json
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from mcp import Client
-
 from forge.spec.models import StateField
 from forge.spec.normal import NormalSpec
+from runtime.tools import McpServer
 
 KEY = "idempotency_key"
 
@@ -108,27 +106,4 @@ def contract_of(tool: Schema) -> Contract:
 
 def fetch(url: str) -> dict[str, Any]:
     """Ask a running MCP server for its tools."""
-    return asyncio.run(_fetch(url))
-
-
-async def _fetch(url: str) -> dict[str, Any]:
-    tools = []
-    async with Client(url, read_timeout_seconds=30, keep_open_on_network_error=True) as client:
-        cursor = None
-        while True:
-            page = await client.list_tools(cursor=cursor)
-            tools += page.tools
-            cursor = page.next_cursor
-            if cursor is None:
-                break
-    return {
-        "tools": [
-            {
-                "name": tool.name,
-                "description": tool.description or "",
-                "inputSchema": tool.input_schema,
-                "outputSchema": tool.output_schema,
-            }
-            for tool in sorted(tools, key=lambda tool: tool.name)
-        ]
-    }
+    return {"tools": McpServer(url).tools()}

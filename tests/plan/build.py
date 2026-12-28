@@ -21,6 +21,7 @@ class Parts:
 
     def __init__(self) -> None:
         self.spec: dict[str, Any] = yaml.safe_load((AGENT / "agent.yaml").read_text())
+        self.spec["version"] = "1.0.0"
         self.prompts = {"prompts/assess.md": b"Assess the risk."}
         listed = json.loads((AGENT / "tools" / "bank.json").read_text())["tools"]
         self.tools: dict[str, dict[str, Any]] = {tool["name"]: tool for tool in listed}

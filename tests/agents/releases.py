@@ -2,15 +2,16 @@
 
 from typing import Any
 
+from fraud_triage.extensions.fake_model import ANSWERS
 from fraud_triage.graph import build_graph as build_generated
 from fraud_triage.tools import GetCustomerResult, GetTransactionsResult, OpenCaseResult
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.graph.state import CompiledStateGraph
 
-from examples.handwritten.fraud_agent import Bank, build_graph, score_risk
+from examples.handwritten.fraud_agent import Bank, build_graph
 from runtime.models import FakeModel
 
-fixed_rules = FakeModel({"assess": lambda known: {"risk": score_risk(known["transactions"])}})
+fixed_rules = FakeModel(ANSWERS)
 
 
 class BankTools:

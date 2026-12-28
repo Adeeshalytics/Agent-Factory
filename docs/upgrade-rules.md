@@ -1,7 +1,7 @@
 # Upgrade rules
 
-`forge plan` compares two releases with fixed rules. No model takes part in the decision. Until it can ask a
-running agent for its paused cases, it assumes that every approval has some.
+`forge plan` compares two releases with fixed rules. No model takes part in the decision. With `--url` it asks the
+running agent where cases wait, whether paused or failed. Without it, every approval is assumed to have some.
 
 | Verdict | Meaning |
 | --- | --- |
@@ -66,3 +66,16 @@ depend on how many cases happen to be paused.
 | 1 | The command failed |
 | 2 | Blocked by a breaking change or a version that is too low |
 | 3 | Warnings or behaviour changes; `--accept-warnings` turns this into 0 |
+
+## What `forge apply` does
+
+| Step | If it fails |
+| --- | --- |
+| Check that both releases are the ones in the plan, and build the image | Nothing has changed |
+| Close the old release: new cases and answers get a 503 until it is over | The old release opens again |
+| Count the waiting cases again and judge them again | The old release opens again |
+| Start the new release, still closed | The old release is started and opened again |
+| Smoke test: right release, tools as locked, every waiting case still visible at its step | The same |
+| Open the new release | Run `forge apply` again; there is no way back from here |
+
+The new release saves nothing before it is opened, so going back loses nothing.

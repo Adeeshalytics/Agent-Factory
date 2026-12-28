@@ -40,6 +40,18 @@ UPGRADES: dict[str, tuple[bool, Outcome, Edits]] = {
         Outcome.STRANDED_SILENT,
         [(SPEC, "analyst_check", "human_review")],
     ),
+    "approval renamed under moves": (
+        False,
+        Outcome.COMPLETED,
+        [
+            (SPEC, "analyst_check", "human_review"),
+            (
+                SPEC,
+                "\nguardrails",
+                "\nmoves: [{from: analyst_check, to: human_review}]\nguardrails",
+            ),
+        ],
+    ),
     "approval replaced by custom code": (
         True,
         Outcome.STRANDED_SILENT,

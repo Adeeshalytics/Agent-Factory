@@ -15,12 +15,14 @@ Early. What exists today:
   [generated fraud agent](agents/fraud-triage/fraud_triage) passes the same tests as the hand-written one.
 - A lock file for each release, and a check that compares two releases with
   [fixed rules](docs/upgrade-rules.md). The tests compare its predictions with cases that were really paused.
+- A web service around each release, and an upgrade command that counts the waiting cases, switches releases and
+  goes back if the new one fails its smoke test. One test upgrades an agent in Docker while 12 cases wait.
 - An MCP server with the bank's three tools, and a Spring Boot mock bank behind it.
 - A hand-written agent and a test suite that upgrades it while cases are paused. The
   [measured results](docs/langgraph-resume-behaviour.md) show which changes strand a case.
 
-The upgrade check does not look at live cases or test behaviour yet. The generator refuses `moves`, `context` and
-`agent` steps for now, so a rename cannot be declared yet, and the limits under `guardrails` and `api` are not enforced; `redact` is.
+The upgrade check does not test behaviour yet, and the service has no sign-in for callers and runs as a single
+process. The generator refuses `context` and `agent` steps for now, and the limits under `guardrails` and `api` are not enforced; `redact` is.
 
 ## Check a spec
 
@@ -72,6 +74,33 @@ BREAKING   step "analyst_check" renamed to "human_review"
 Version needed: MAJOR
 Result: BLOCKED
 ```
+
+## Upgrade a running agent
+
+Start the services with `docker compose up -d --build --wait`, then deploy the locked release:
+
+```sh
+uv run forge plan agents/fraud-triage/agent.yaml --url http://127.0.0.1:58100 --out plan.json
+uv run forge apply plan.json
+```
+
+Start a case and answer it:
+
+```sh
+curl -X POST http://127.0.0.1:58100/v1/cases -H "Content-Type: application/json" -d '{"alert_id": "alert-1"}'
+curl -X POST http://127.0.0.1:58100/v1/cases/<id>/decision -H "Content-Type: application/json" -d '{"answer": "escalate"}'
+```
+
+After a change, raise the version, then run `generate`, `lock`, `plan` and `apply`. A renamed step is declared like
+this, and its waiting cases go on in the new release:
+
+```yaml
+moves:
+  - {from: analyst_check, to: human_review}
+```
+
+`apply` closes the agent during the switch. [What it does at each step](docs/upgrade-rules.md#what-forge-apply-does)
+and what happens if that step fails is listed with the rules.
 
 ## Run the tests
 
