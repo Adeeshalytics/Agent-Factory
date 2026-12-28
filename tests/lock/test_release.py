@@ -140,7 +140,7 @@ def test_locking_a_breaking_release_does_not_hide_the_break(spec: Path) -> None:
         ("max_steps: 20", "max_steps: 30", "1.0.1", 0, "Result: SAFE"),
         ("max_steps: 20", "max_steps: 30", "1.0.0", 2, "it must be at least 1.0.1"),
         ("max_steps: 20", "max_steps: 9", "1.0.1", 3, "Result: WARNINGS"),
-        ("name: fixed-rules", "name: other", "1.0.1", 3, "Nothing has tested that yet"),
+        ("name: fixed-rules", "name: other", "1.0.1", 3, "The two releases were not compared"),
         ("analyst_check", "human_review", "2.0.0", 2, "Result: BLOCKED"),
         ("next: assess", "next: nowhere", "1.0.1", 1, ""),
         ("guardrails:", "context: {features: [a]}\nguardrails:", "1.0.1", 1, ""),
@@ -149,6 +149,8 @@ def test_locking_a_breaking_release_does_not_hide_the_break(spec: Path) -> None:
 def test_plan_exit_codes(
     spec: Path, old: str, new: str, version: str, exit_code: int, result: str
 ) -> None:
+    own = Path("fraud_triage") / "extensions"
+    shutil.copytree(AGENT / own, spec.parent / own)
     write_lock(spec)
     text = spec.read_text().replace(old, new) if old else spec.read_text()
     spec.write_text(text.replace("version: 1.0.0", f"version: {version}"))

@@ -12,6 +12,8 @@ services:
       DATABASE_URL: ${AGENT_DATABASE_URL:-postgresql://postgres:postgres@postgres:5432/agent}
       TOOL_SERVERS: '{"bank": "http://bank-tools:8000/mcp"}'
       ADMIN_TOKEN: ${ADMIN_TOKEN:-local-admin}
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
+      OTEL_EXPORTER_OTLP_HEADERS: ${OTEL_EXPORTER_OTLP_HEADERS:-}
     networks:
       default:
         aliases: ["${AGENT_PROJECT}-${AGENT_SLOT}"]

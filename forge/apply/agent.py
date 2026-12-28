@@ -1,5 +1,7 @@
 """Talks to a running agent through the admin endpoints, so forge needs no database access."""
 
+import json
+import re
 from collections import Counter
 from typing import Any
 
@@ -54,6 +56,14 @@ class RunningAgent:
         query = f"?cases_of={cases_of}" if cases_of else ""
         found: list[str] = self._manage("GET", version, f"check{query}").json()["problems"]
         return found
+
+    def record(self, case: str) -> tuple[Release, list[dict[str, Any]]]:
+        """What each step of a case wrote, without the redacted fields, and the release it is in."""
+        if not re.fullmatch(r"\w+", case):
+            raise AgentRefused(f'"{case}" is not the id of a case')
+        found = self._send("GET", f"/admin/cases/{case}/record").json()
+        lock = parse_lock(json.dumps(found["lock"]), f"the lock at {self.url}")
+        return lock, found["steps"]
 
     def close(self, version: str) -> None:
         self._manage("POST", version, "close")

@@ -1,5 +1,8 @@
 """What the generator writes, and what it refuses to overwrite."""
 
+import os
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -103,3 +106,19 @@ def test_the_command_reports_problems_and_exits_with_1(demo: Path) -> None:
     run = CliRunner().invoke(app, ["generate", str(demo / "agent.yaml")])
     assert run.exit_code == 1
     assert "forge fetch-tools" in run.stderr
+
+
+def test_a_step_may_have_any_name(demo: Path) -> None:
+    spec = demo / "agent.yaml"
+    spec.write_text(spec.read_text().replace("gather_context", "step"))
+    package = generate(spec).folder
+
+    done = subprocess.run(
+        [sys.executable, "-m", "pytest", "-q", "--import-mode=importlib", str(package)],
+        capture_output=True,
+        text=True,
+        env={**os.environ, "PYTHONPATH": str(demo)},
+        cwd=demo,
+    )
+
+    assert done.returncode == 0, done.stdout

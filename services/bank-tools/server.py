@@ -23,6 +23,8 @@ class Customer(BaseModel):
 class Transaction(BaseModel):
     amount: float
     new_device: bool
+    # Written by whoever sent the money, so it can say anything.
+    note: str = ""
 
 
 class CustomerFound(BaseModel):
@@ -49,7 +51,7 @@ def get_transactions(alert_id: AlertId) -> TransactionsFound:
     """The recent transactions behind an alert."""
     return TransactionsFound(
         transactions=[
-            Transaction(amount=found["amount"], new_device=found["newDevice"])
+            Transaction(amount=found["amount"], new_device=found["newDevice"], note=found["note"])
             for found in _json(bank.get(f"/alerts/{alert_id}/transactions"))
         ]
     )

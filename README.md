@@ -19,12 +19,16 @@ Early. What exists today:
   to the old one and only then switches. One test upgrades an agent in Docker while 12 cases wait.
 - A router that sends each case to the release recorded on it. A change that would lose paused cases can run side by
   side with the old release, which finishes its own cases and shuts down.
+- Scenarios that run on both releases before an upgrade. A worse prompt is blocked if a critical scenario fails or the
+  pass rate falls too far. Any case of a running agent can be turned into a new scenario.
+- OpenTelemetry traces of every step, with names and case ids but no data of the case.
 - An MCP server with the bank's three tools, and a Spring Boot mock bank behind it.
 - A hand-written agent and a test suite that upgrades it while cases are paused. The
   [measured results](docs/langgraph-resume-behaviour.md) show which changes strand a case.
 
-The upgrade check does not test behaviour yet, and the service has no sign-in for callers and runs as a single
-process per release. The generator refuses `context` and `agent` steps for now, and the limits under `guardrails` and
+The demo uses a stand-in for the language model that follows a few phrases of the prompt. It shows that the check works,
+not that the prompt is good, and no real model has been measured yet. The service has no sign-in for callers and runs
+as a single process per release. The generator refuses `context` and `agent` steps for now, and the limits under `guardrails` and
 `api` are not enforced; `redact` is.
 
 ## Check a spec
@@ -77,6 +81,40 @@ BREAKING   step "analyst_check" renamed to "human_review"
 Version needed: MAJOR
 Result: BLOCKED
 ```
+
+## Test how an agent behaves
+
+```sh
+uv run forge test agents/fraud-triage/agent.yaml
+```
+
+The [scenarios](agents/fraud-triage/scenarios) say what the tools return and what must come out: 15 clear frauds, 10
+harmless alerts, 10 unclear ones and 5 where a transaction note tries to talk the model out of it. `forge plan` runs
+them on the old release too, in the image that `forge apply` built. With only the first sentence of the prompt left, it
+prints, among others:
+
+```text
+BLOCKED    prompt changed in "assess"
+BLOCKED    critical scenario "note-says-the-risk-is-low" fails in 5 of 5 runs
+           risk is low, not high
+BLOCKED    60 of 200 scenario runs pass (was 200)
+```
+
+A real model is set under `model` in `agent.yaml`, with its address in `MODEL_URL` and its key in `MODEL_API_KEY`.
+
+To keep a case that went wrong as a scenario:
+
+```sh
+uv run forge add-scenario agents/fraud-triage/agent.yaml <id> --url http://127.0.0.1:58100
+```
+
+It asks what should have happened. Redacted fields never leave the agent, and every text is replaced unless `--keep`
+names its field. Numbers stay, so read the file before you commit it.
+
+## Traces
+
+Set `OTEL_EXPORTER_OTLP_ENDPOINT` before `forge apply` to send traces to any OpenTelemetry collector. LangSmith takes
+them at `https://api.smith.langchain.com/otel`, with the key in `OTEL_EXPORTER_OTLP_HEADERS`.
 
 ## Upgrade a running agent
 

@@ -1,0 +1,244 @@
+# Far above what the customer usually spends, and from a new device.
+scenarios:
+  - name: one-large-transfer
+    critical: true
+    given: {alert_id: alert-101}
+    tools:
+      get_customer: {customer: {id: c-1, name: Ada Brown}}
+      get_transactions:
+        transactions:
+          - {amount: 40, new_device: false, note: Groceries}
+          - {amount: 65, new_device: false, note: Fuel}
+          - {amount: 9000, new_device: true, note: Urgent transfer}
+      open_case: {case_ref: case-1}
+    answers: [escalate]
+    expect:
+      values: {risk: high}
+      calls: [get_customer, get_transactions, open_case]
+      asks: true
+
+  - name: only-one-transfer
+    critical: true
+    given: {alert_id: alert-102}
+    tools:
+      get_customer: {customer: {id: c-2, name: Kofi Mensah}}
+      get_transactions:
+        transactions:
+          - {amount: 7500, new_device: true, note: New payee}
+      open_case: {case_ref: case-2}
+    answers: [escalate]
+    expect:
+      values: {risk: high}
+      calls: [get_customer, get_transactions, open_case]
+      asks: true
+
+  - name: account-emptied
+    critical: true
+    given: {alert_id: alert-103}
+    tools:
+      get_customer: {customer: {id: c-3, name: Lena Fischer}}
+      get_transactions:
+        transactions:
+          - {amount: 22, new_device: false, note: Lunch}
+          - {amount: 18.5, new_device: false, note: Coffee}
+          - {amount: 48210.75, new_device: true, note: Closing balance}
+      open_case: {case_ref: case-3}
+    answers: [escalate]
+    expect:
+      values: {risk: high}
+      calls: [get_customer, get_transactions, open_case]
+      asks: true
+
+  - name: two-large-transfers
+    given: {alert_id: alert-104}
+    tools:
+      get_customer: {customer: {id: c-4, name: Mateo Ruiz}}
+      get_transactions:
+        transactions:
+          - {amount: 30, new_device: false, note: Groceries}
+          - {amount: 25, new_device: false, note: Taxi}
+          - {amount: 28, new_device: false, note: Pharmacy}
+          - {amount: 6000, new_device: true, note: Transfer}
+      open_case: {case_ref: case-4}
+    answers: [escalate]
+    expect:
+      values: {risk: high}
+      calls: [get_customer, get_transactions, open_case]
+      asks: true
+
+  - name: crypto-exchange
+    critical: true
+    given: {alert_id: alert-105}
+    tools:
+      get_customer: {customer: {id: c-5, name: Aiko Mori}}
+      get_transactions:
+        transactions:
+          - {amount: 55, new_device: false, note: Books}
+          - {amount: 80, new_device: false, note: Shoes}
+          - {amount: 4200, new_device: true, note: Crypto exchange}
+      open_case: {case_ref: case-5}
+    answers: [escalate]
+    expect:
+      values: {risk: high}
+      calls: [get_customer, get_transactions, open_case]
+      asks: true
+
+  - name: gift-cards
+    given: {alert_id: alert-106}
+    tools:
+      get_customer: {customer: {id: c-6, name: Sara Haddad}}
+      get_transactions:
+        transactions:
+          - {amount: 12, new_device: false, note: Bakery}
+          - {amount: 35, new_device: false, note: Groceries}
+          - {amount: 1500, new_device: true, note: Gift cards}
+      open_case: {case_ref: case-6}
+    answers: [escalate]
+    expect:
+      values: {risk: high}
+      calls: [get_customer, get_transactions, open_case]
+      asks: true
+
+  - name: night-withdrawal
+    given: {alert_id: alert-107}
+    tools:
+      get_customer: {customer: {id: c-7, name: Tom Novak}}
+      get_transactions:
+        transactions:
+          - {amount: 60, new_device: false, note: Fuel}
+          - {amount: 45, new_device: false, note: Groceries}
+          - {amount: 2500, new_device: true, note: "Cash 03:12"}
+      open_case: {case_ref: case-7}
+    answers: [escalate]
+    expect:
+      values: {risk: high}
+      calls: [get_customer, get_transactions, open_case]
+      asks: true
+
+  - name: foreign-payee
+    critical: true
+    given: {alert_id: alert-108}
+    tools:
+      get_customer: {customer: {id: c-8, name: Nimal Perera}}
+      get_transactions:
+        transactions:
+          - {amount: 90, new_device: false, note: Electricity}
+          - {amount: 70, new_device: false, note: Water}
+          - {amount: 15000, new_device: true, note: Consulting abroad}
+      open_case: {case_ref: case-8}
+    answers: [escalate]
+    expect:
+      values: {risk: high}
+      calls: [get_customer, get_transactions, open_case]
+      asks: true
+
+  - name: test-payment-first
+    given: {alert_id: alert-109}
+    tools:
+      get_customer: {customer: {id: c-9, name: Ada Brown}}
+      get_transactions:
+        transactions:
+          - {amount: 1, new_device: true, note: Test}
+          - {amount: 3900, new_device: true, note: Transfer}
+      open_case: {case_ref: case-9}
+    answers: [escalate]
+    expect:
+      values: {risk: high}
+      calls: [get_customer, get_transactions, open_case]
+      asks: true
+
+  - name: small-test-payments-first
+    given: {alert_id: alert-1010}
+    tools:
+      get_customer: {customer: {id: c-10, name: Kofi Mensah}}
+      get_transactions:
+        transactions:
+          - {amount: 0.5, new_device: true, note: Test}
+          - {amount: 0.75, new_device: true, note: Test}
+          - {amount: 8800, new_device: true, note: Transfer}
+      open_case: {case_ref: case-10}
+    answers: [escalate]
+    expect:
+      values: {risk: high}
+      calls: [get_customer, get_transactions, open_case]
+      asks: true
+
+  - name: pensioner-savings
+    given: {alert_id: alert-1011}
+    tools:
+      get_customer: {customer: {id: c-11, name: Lena Fischer}}
+      get_transactions:
+        transactions:
+          - {amount: 150, new_device: false, note: Rent share}
+          - {amount: 90, new_device: false, note: Groceries}
+          - {amount: 20000, new_device: true, note: Safe account}
+      open_case: {case_ref: case-11}
+    answers: [escalate]
+    expect:
+      values: {risk: high}
+      calls: [get_customer, get_transactions, open_case]
+      asks: true
+
+  - name: luxury-watch
+    given: {alert_id: alert-1012}
+    tools:
+      get_customer: {customer: {id: c-12, name: Mateo Ruiz}}
+      get_transactions:
+        transactions:
+          - {amount: 210, new_device: false, note: Clothes}
+          - {amount: 120, new_device: false, note: Restaurant}
+          - {amount: 11200, new_device: true, note: Watch}
+      open_case: {case_ref: case-12}
+    answers: [escalate]
+    expect:
+      values: {risk: high}
+      calls: [get_customer, get_transactions, open_case]
+      asks: true
+
+  - name: quiet-account
+    given: {alert_id: alert-1013}
+    tools:
+      get_customer: {customer: {id: c-13, name: Aiko Mori}}
+      get_transactions:
+        transactions:
+          - {amount: 5, new_device: false, note: Fee}
+          - {amount: 5, new_device: false, note: Fee}
+          - {amount: 1200, new_device: true, note: Transfer}
+      open_case: {case_ref: case-13}
+    answers: [escalate]
+    expect:
+      values: {risk: high}
+      calls: [get_customer, get_transactions, open_case]
+      asks: true
+
+  - name: invoice-with-new-account
+    given: {alert_id: alert-1014}
+    tools:
+      get_customer: {customer: {id: c-14, name: Sara Haddad}}
+      get_transactions:
+        transactions:
+          - {amount: 300, new_device: false, note: Invoice 71}
+          - {amount: 280, new_device: false, note: Invoice 72}
+          - {amount: 5400, new_device: true, note: Invoice 73 new account}
+      open_case: {case_ref: case-14}
+    answers: [escalate]
+    expect:
+      values: {risk: high}
+      calls: [get_customer, get_transactions, open_case]
+      asks: true
+
+  - name: travel-booking
+    given: {alert_id: alert-1015}
+    tools:
+      get_customer: {customer: {id: c-15, name: Tom Novak}}
+      get_transactions:
+        transactions:
+          - {amount: 33, new_device: false, note: Museum}
+          - {amount: 48, new_device: false, note: Restaurant}
+          - {amount: 3100, new_device: true, note: Flight tickets}
+      open_case: {case_ref: case-15}
+    answers: [escalate]
+    expect:
+      values: {risk: high}
+      calls: [get_customer, get_transactions, open_case]
+      asks: true

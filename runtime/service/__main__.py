@@ -19,6 +19,7 @@ from runtime.service.app import create_app
 from runtime.service.cases import Cases
 from runtime.service.store import open_pool
 from runtime.tools import McpServer
+from runtime.tracing import send_traces
 
 
 def build(package: str, lock: dict[str, Any], environment: dict[str, str]) -> tuple[FastAPI, Cases]:
@@ -32,7 +33,14 @@ def build(package: str, lock: dict[str, Any], environment: dict[str, str]) -> tu
     graph = part["graph"].build_graph(part["tools"].McpTools(servers), model, saver)
     cases = Cases(pool, graph, lock["spec"]["name"], lock["spec"]["version"])
     cases.prepare()
-    app = create_app(cases, part["state"].FIELDS, servers, lock, environment["ADMIN_TOKEN"])
+    app = create_app(
+        cases,
+        part["state"].FIELDS,
+        servers,
+        lock,
+        environment["ADMIN_TOKEN"],
+        part["settings"].REDACT,
+    )
     return app, cases
 
 
@@ -61,6 +69,7 @@ def _model(package: str, settings: ModelSettings, environment: dict[str, str]) -
 if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO)
     release = json.loads(Path("release.lock").read_text(encoding="utf-8"))
+    send_traces(release["spec"]["name"], release["spec"]["version"])
     app, cases = build(sys.argv[1], release, dict(os.environ))
     host = os.environ.get("HOST", "127.0.0.1")
     server = uvicorn.Server(uvicorn.Config(app, host=host, port=8000))

@@ -2,6 +2,7 @@
 
 import json
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Annotated, Any
@@ -13,6 +14,10 @@ from typer.exceptions import TyperException
 from forge.apply.agent import AgentError, RunningAgent
 from forge.apply.compose import Compose, DeployError
 from forge.apply.upgrade import ApplyError, NewPlanNeeded, SavedPlan, apply, findings_of, locked
+from forge.behaviour.record import copy_case
+from forge.behaviour.run import RunError, run_new, run_old
+from forge.behaviour.scenarios import FOLDER, load_scenarios, read_scenarios
+from forge.behaviour.score import failures, judge, settle, why
 from forge.generate.build import GenerateError, generate
 from forge.generate.contracts import fetch
 from forge.lock.release import (
@@ -158,6 +163,9 @@ def plan_command(
         bool,
         typer.Option("--side-by-side", help="Keep the old release until its cases are finished"),
     ] = False,
+    no_scenarios: Annotated[
+        bool, typer.Option("--no-scenarios", help="Do not test how the agent behaves")
+    ] = False,
     accept_warnings: Annotated[
         bool, typer.Option("--accept-warnings", help="Exit with 0 if there are only warnings")
     ] = False,
@@ -176,16 +184,21 @@ def plan_command(
                 waiting = everywhere.get(old.spec.version, {}) if old else None
         else:
             old = read_lock(from_) if from_ else earlier(spec.parent, release)
-        plan = compare(old, release, waiting, side_by_side) if old else None
-    except (SpecError, GenerateError, LockError, AgentError, DeployError, ValueError) as error:
+        plan = judged = compare(old, release, waiting, side_by_side) if old else None
+        if judged and judged.needs_a_look and not judged.is_blocked and not no_scenarios:
+            judged = _test(spec, judged)
+    except (
+        SpecError, GenerateError, LockError, AgentError, DeployError, RunError, ValueError
+    ) as error:  # fmt: skip
         typer.echo(str(error), err=True)
         raise typer.Exit(FAILED) from None
-    if plan is None:
+    if plan is None or judged is None:
         typer.echo(f"{release.title} is the first release: there is nothing to compare with")
     else:
-        _show(plan, waiting)
-        if plan.is_blocked:
-            if not side_by_side and not compare(plan.old, release, waiting, True).is_blocked:
+        _show(judged, waiting)
+        if judged.is_blocked:
+            beside = compare(plan.old, release, waiting, side_by_side=True)
+            if plan.is_blocked and not beside.is_blocked:
                 typer.echo(
                     f"\nIt can run next to {plan.old.spec.version}, which then finishes its own "
                     "cases: add --side-by-side"
@@ -198,12 +211,11 @@ def plan_command(
             new=release.hash,
             old=old.hash if old else None,
             findings=findings_of(plan),
+            needs_a_look=judged is not None and judged.needs_a_look,
             side_by_side=side_by_side,
         ).write(out)
         typer.echo(f"\nSaved in {out}. Nothing has changed yet: run forge apply {out}")
-    if plan is None:
-        return
-    if plan.needs_a_look and not accept_warnings:
+    if judged and judged.needs_a_look and not accept_warnings:
         raise typer.Exit(WARNINGS)
 
 
@@ -218,7 +230,7 @@ def apply_command(
     """Switch to the new release, or stay with the running one if anything goes wrong."""
     try:
         saved = SavedPlan.read(plan)
-        if not accept_warnings and any(verdict != "SAFE" for verdict, _ in saved.findings):
+        if saved.needs_a_look and not accept_warnings:
             typer.echo("the plan has warnings: look at them, then add --accept-warnings", err=True)
             raise typer.Exit(WARNINGS)
         spec = Path(saved.spec)
@@ -252,6 +264,97 @@ def status(
             typer.echo(f"{version:<10}{states[version]:<10}{_places(waiting.get(version, {}))}")
 
 
+@app.command(name="test")
+def test_command(spec: Annotated[Path, typer.Argument(help="Path to agent.yaml")]) -> None:
+    """Run the scenarios. Exits with 2 if a critical one fails, 3 if only others do."""
+    try:
+        release = current(spec)
+        scenarios = load_scenarios(spec.parent, release)
+        if not scenarios:
+            raise RunError(f"there are no scenarios in {spec.parent / FOLDER}")
+        scores = run_new(spec, scenarios, release.spec.behaviour.runs)
+    except (SpecError, GenerateError, RunError) as error:
+        typer.echo(str(error), err=True)
+        raise typer.Exit(FAILED) from None
+    failed = [scenario for scenario in scenarios if failures(scores[scenario.name])]
+    for scenario in failed:
+        runs = scores[scenario.name]
+        kind = "CRITICAL" if scenario.critical else "FAILED"
+        typer.echo(f"{kind:<11}{scenario.name}: {failures(runs)} of {len(runs)} runs, {why(runs)}")
+    model = release.spec.model
+    typer.echo(
+        f"{len(scenarios) - len(failed)} of {len(scenarios)} scenarios pass in every one of "
+        f"{release.spec.behaviour.runs} runs with {model.provider} {model.name}"
+    )
+    if failed:
+        raise typer.Exit(BLOCKED if any(scenario.critical for scenario in failed) else WARNINGS)
+
+
+@app.command()
+def add_scenario(
+    spec: Annotated[Path, typer.Argument(help="Path to agent.yaml")],
+    case: Annotated[str, typer.Argument(help="Id of the case that went wrong")],
+    url: Annotated[str, typer.Option(help="Address of the running agent")],
+    token: Token = LOCAL_TOKEN,
+    name: Annotated[str | None, typer.Option(help="Name of the scenario")] = None,
+    critical: Annotated[
+        bool, typer.Option("--critical", help="Block every upgrade that fails it")
+    ] = False,
+    keep: Annotated[
+        list[str] | None,
+        typer.Option(help="Field whose text is needed and holds nothing personal. Repeatable"),
+    ] = None,
+) -> None:
+    """Turn a case of the running agent into a scenario, and ask what should have happened."""
+    name = name or f"case-{case[:8]}"
+    path = spec.parent / FOLDER / f"{name}.yaml"
+    try:
+        release = current(spec)
+        taken = {scenario.name for scenario in load_scenarios(spec.parent, release)}
+        if path.exists() or name in taken:
+            raise RunError(f'there is already a scenario "{name}"')
+        copy = copy_case(*RunningAgent(url, token).record(case), keep or [])
+        for field in copy.judged:
+            allowed = ", ".join(map(str, release.spec.state[field].values or ["any value"]))
+            copy.expect_value(field, typer.prompt(f"What should {field} be? ({allowed})"))
+        answers = typer.prompt("What do people answer, in order?", " ".join(copy.answers))
+        copy.answers = answers.split()
+        copy.asks = typer.confirm("Must a person be asked?", copy.asks)
+        for tool in copy.writes:
+            copy.expect_call(tool, typer.confirm(f"Must it call {tool}?"))
+        path.parent.mkdir(exist_ok=True)
+        path.write_text(copy.to_text(name, critical), encoding="utf-8", newline="\n")
+        try:
+            [scenario] = read_scenarios(path, release)
+        except SpecError:
+            path.unlink()
+            raise
+        runs = run_new(spec, [scenario], release.spec.behaviour.runs, all_may_fail=True)[name]
+    except (SpecError, GenerateError, LockError, AgentError, RunError) as error:
+        typer.echo(str(error), err=True)
+        raise typer.Exit(FAILED) from None
+    typer.echo(f"wrote {path}")
+    for note in copy.notes:
+        typer.echo(f"note: {note}")
+    typer.echo("note: numbers are kept as they are, so read the file before you commit it")
+    failed = failures(runs)
+    typer.echo(f"it fails now: {why(runs)}" if failed else "it passes with the agent as it is now")
+
+
+def _test(spec: Path, plan: Plan) -> Plan:
+    """Run the scenarios on both releases, and let them decide what the rules could not."""
+    scenarios = load_scenarios(spec.parent, plan.new)
+    if not scenarios:
+        return plan
+    limits = plan.new.spec.behaviour
+    typer.echo(f"testing {len(scenarios)} scenarios, {limits.runs} times on each release", err=True)
+    with ThreadPoolExecutor(2) as both:
+        compose = Compose(spec.parent, plan.old.spec.name)
+        before = both.submit(run_old, plan.old, compose, scenarios, limits.runs)
+        after = both.submit(run_new, spec, scenarios, limits.runs)
+        return settle(plan, judge(scenarios, before.result(), after.result(), limits))
+
+
 def _places(waiting: dict[str, int]) -> str:
     return ", ".join(f'{count} at "{step}"' for step, count in waiting.items()) or "none"
 
@@ -270,7 +373,7 @@ def _show(plan: Plan, waiting: dict[str, int] | None = None) -> None:
     if not plan.findings:
         typer.echo("No changes")
     if plan.has(Verdict.BEHAVIOUR):
-        typer.echo("\nBEHAVIOUR means answers may differ. Nothing has tested that yet.")
+        typer.echo("\nBEHAVIOUR means answers may differ. The two releases were not compared.")
     typer.echo(f"\nVersion needed: {plan.needed.name if plan.needed else 'any'}")
     if plan.version_problem:
         typer.echo(f"BLOCKED: {plan.version_problem}")

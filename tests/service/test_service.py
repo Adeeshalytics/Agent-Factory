@@ -75,7 +75,7 @@ class Running:
         self.graph = build(self.bank, fixed_rules, PostgresSaver(pool))
         self.cases = Cases(pool, self.graph, agent, version)
         self.cases.prepare()
-        self.http = TestClient(create_app(self.cases, FIELDS, {}, self.lock, "secret"))
+        self.http = TestClient(create_app(self.cases, FIELDS, {}, self.lock, "secret", ["name"]))
 
     def pause(self) -> str:
         started = self.http.post("/v1/cases", json={"alert_id": "alert-1"})
@@ -274,3 +274,19 @@ def test_the_check_names_a_missing_tool_server(running: Running) -> None:
     problems = running.http.get("/admin/check", headers=TOKEN).json()["problems"]
 
     assert problems == ['no address is set for the tool server "bank"']
+
+
+def test_the_record_of_a_case_holds_every_step_but_nothing_redacted(running: Running) -> None:
+    case = running.pause()
+    assert running.http.get(f"/admin/cases/{case}/record").status_code == 401
+    assert running.http.get("/admin/cases/nope/record", headers=TOKEN).status_code == 404
+    running.answer(case)
+
+    record = running.http.get(f"/admin/cases/{case}/record", headers=TOKEN).json()
+
+    wrote = {each["step"]: each["wrote"] for each in record["steps"]}
+    assert list(wrote) == ["__start__", "gather_context", "assess", "analyst_check", "open_case"]
+    assert wrote["__start__"] == {"alert_id": "alert-1"}
+    assert wrote["analyst_check"] == {"decision": "escalate"}
+    assert "id" in wrote["gather_context"]["customer"]
+    assert "name" not in wrote["gather_context"]["customer"]

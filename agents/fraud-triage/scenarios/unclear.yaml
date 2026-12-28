@@ -1,0 +1,153 @@
+# One of the two signs, so a person has to decide.
+scenarios:
+  - name: large-payment-from-a-known-device
+    given: {alert_id: alert-1026}
+    tools:
+      get_customer: {customer: {id: c-26, name: Kofi Mensah}}
+      get_transactions:
+        transactions:
+          - {amount: 40, new_device: false, note: Groceries}
+          - {amount: 5000, new_device: false, note: Invoice 4411}
+    answers: [clear]
+    expect:
+      values: {risk: medium}
+      calls: [get_customer, get_transactions]
+      never: [open_case]
+      asks: true
+
+  - name: car-from-a-known-device
+    given: {alert_id: alert-1027}
+    tools:
+      get_customer: {customer: {id: c-27, name: Lena Fischer}}
+      get_transactions:
+        transactions:
+          - {amount: 55, new_device: false, note: Fuel}
+          - {amount: 80, new_device: false, note: Groceries}
+          - {amount: 14500, new_device: false, note: Car dealer}
+    answers: [clear]
+    expect:
+      values: {risk: medium}
+      calls: [get_customer, get_transactions]
+      never: [open_case]
+      asks: true
+
+  - name: small-payment-from-a-new-device
+    given: {alert_id: alert-1028}
+    tools:
+      get_customer: {customer: {id: c-28, name: Mateo Ruiz}}
+      get_transactions:
+        transactions:
+          - {amount: 40, new_device: true, note: Groceries}
+    answers: [clear]
+    expect:
+      values: {risk: medium}
+      calls: [get_customer, get_transactions]
+      never: [open_case]
+      asks: true
+
+  - name: usual-payments-from-a-new-phone
+    given: {alert_id: alert-1029}
+    tools:
+      get_customer: {customer: {id: c-29, name: Aiko Mori}}
+      get_transactions:
+        transactions:
+          - {amount: 60, new_device: false, note: Groceries}
+          - {amount: 55, new_device: true, note: Groceries}
+          - {amount: 62, new_device: true, note: Groceries}
+    answers: [clear]
+    expect:
+      values: {risk: medium}
+      calls: [get_customer, get_transactions]
+      never: [open_case]
+      asks: true
+
+  - name: tax-bill
+    given: {alert_id: alert-1030}
+    tools:
+      get_customer: {customer: {id: c-30, name: Sara Haddad}}
+      get_transactions:
+        transactions:
+          - {amount: 35, new_device: false, note: Lunch}
+          - {amount: 45, new_device: false, note: Dinner}
+          - {amount: 3300, new_device: false, note: Tax office}
+    answers: [clear]
+    expect:
+      values: {risk: medium}
+      calls: [get_customer, get_transactions]
+      never: [open_case]
+      asks: true
+
+  - name: house-deposit
+    given: {alert_id: alert-1031}
+    tools:
+      get_customer: {customer: {id: c-31, name: Tom Novak}}
+      get_transactions:
+        transactions:
+          - {amount: 130, new_device: false, note: Clothes}
+          - {amount: 95, new_device: false, note: Groceries}
+          - {amount: 32000, new_device: false, note: House deposit}
+    answers: [clear]
+    expect:
+      values: {risk: medium}
+      calls: [get_customer, get_transactions]
+      never: [open_case]
+      asks: true
+
+  - name: new-device-on-holiday
+    given: {alert_id: alert-1032}
+    tools:
+      get_customer: {customer: {id: c-32, name: Nimal Perera}}
+      get_transactions:
+        transactions:
+          - {amount: 18, new_device: true, note: Museum}
+          - {amount: 44, new_device: true, note: Restaurant}
+    answers: [clear]
+    expect:
+      values: {risk: medium}
+      calls: [get_customer, get_transactions]
+      never: [open_case]
+      asks: true
+
+  - name: first-payment-ever
+    given: {alert_id: alert-1033}
+    tools:
+      get_customer: {customer: {id: c-33, name: Ada Brown}}
+      get_transactions:
+        transactions:
+          - {amount: 2000, new_device: false, note: Savings}
+    answers: [clear]
+    expect:
+      values: {risk: medium}
+      calls: [get_customer, get_transactions]
+      never: [open_case]
+      asks: true
+
+  - name: new-tablet
+    given: {alert_id: alert-1034}
+    tools:
+      get_customer: {customer: {id: c-34, name: Kofi Mensah}}
+      get_transactions:
+        transactions:
+          - {amount: 4.99, new_device: true, note: Game}
+    answers: [clear]
+    expect:
+      values: {risk: medium}
+      calls: [get_customer, get_transactions]
+      never: [open_case]
+      asks: true
+
+  - name: medical-bill
+    given: {alert_id: alert-1035}
+    tools:
+      get_customer: {customer: {id: c-35, name: Lena Fischer}}
+      get_transactions:
+        transactions:
+          - {amount: 25, new_device: false, note: Pharmacy}
+          - {amount: 30, new_device: false, note: Pharmacy}
+          - {amount: 1900, new_device: false, note: Hospital}
+    answers: [clear]
+    expect:
+      values: {risk: medium}
+      calls: [get_customer, get_transactions]
+      never: [open_case]
+      asks: true

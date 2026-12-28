@@ -7,6 +7,7 @@ from langgraph.types import interrupt
 
 from runtime.models import Model, redact
 from runtime.tools import call_key
+from runtime.tracing import step as _step
 
 {% for step in code_steps %}
 {% set module, function = step.function.rsplit(".", 1) %}
@@ -30,6 +31,7 @@ class Nodes:
 
 {% if step.type == "tools" %}
 {% set keyed = calls[step.id] | selectattr("key") | list %}
+    @_step
     def {{ step.id }}(self, state: State{% if keyed %}, config: RunnableConfig{% endif %}) -> State:
         new: State = {}
 {% for call in calls[step.id] %}
@@ -43,11 +45,13 @@ class Nodes:
 {% endfor %}
         return new
 {% elif step.type == "llm" %}
+    @_step
     def {{ step.id }}(self, state: State) -> Any:
         known = redact(FIELDS.known(state), REDACT)
         answer = self._model.answer({{ step.id | literal }}, PROMPTS[{{ step.id | literal }}], known, FIELDS.schema({{ names(step.output)[2:] }}))
         return FIELDS.check("the model", answer{{ names(step.output) }})
 {% elif step.type == "code" %}
+    @_step
     def {{ step.id }}(self, state: State) -> Any:
         result = _run_{{ step.id }}(FIELDS.known(state))
 {% if step.output %}
@@ -56,6 +60,7 @@ class Nodes:
         return {}
 {% endif %}
 {% elif step.type == "approval" %}
+    @_step
     def {{ step.id }}(self, state: State) -> State:
         # Runs again from the top on resume, so nothing may be written here.
 {% if step.id in shown %}

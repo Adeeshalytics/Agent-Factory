@@ -38,6 +38,10 @@ class Compose:
             (context / "release.lock").write_text(release.to_text(), encoding="utf-8", newline="\n")
             _build(context, image(release), release.hash, package)
 
+    def find_image(self, release: Release) -> str | None:
+        name = image(release)
+        return name if _is_built(name, release.hash) else None
+
     def is_deployed(self) -> bool:
         return bool(self._containers("label=com.docker.compose.service=router"))
 
@@ -108,14 +112,18 @@ def _digest(folder: Path) -> str:
     return digest.hexdigest()
 
 
-def _build(context: Path, name: str, label: str, package: str = "") -> None:
-    """Build an image, unless it is here already and was built from exactly the same."""
+def _is_built(name: str, label: str) -> bool:
+    """Whether the image is here and was built from exactly the same."""
     show = f'{{{{index .Config.Labels "{LABEL}"}}}}'
     try:
-        if _docker("image", "inspect", f"--format={show}", name) == label:
-            return
+        return _docker("image", "inspect", f"--format={show}", name) == label
     except DeployError:
-        pass  # There is none yet.
+        return False
+
+
+def _build(context: Path, name: str, label: str, package: str = "") -> None:
+    if _is_built(name, label):
+        return
     _docker(
         "build", "--quiet", f"--tag={name}", f"--label={LABEL}={label}",
         f"--build-arg=PACKAGE={package}", f"--file={ROOT / DOCKERFILE}", str(context),

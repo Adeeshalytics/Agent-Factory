@@ -13,6 +13,7 @@ SECONDS = {"second": 1, "minute": 60, "hour": 3600}
 def setting_rules(up: Upgrade) -> Iterator[Finding]:
     yield from _model(up)
     yield from _guardrails(up)
+    yield from _behaviour(up)
     yield from _api(up)
     yield from _context(up)
     yield from _code(up)
@@ -39,6 +40,16 @@ def _guardrails(up: Upgrade) -> Iterator[Finding]:
         yield warning(f'"{name}" is no longer redacted', "the model will now see it")
     for name in sorted(set(new.redact) - set(old.redact)):
         yield behaviour(f'"{name}" is now redacted, so the model no longer sees it')
+
+
+def _behaviour(up: Upgrade) -> Iterator[Finding]:
+    old, new = up.old.spec.behaviour, up.new.spec.behaviour
+    if new.max_drop > old.max_drop:
+        message = f"the pass rate may now fall by {new.max_drop:g} points, not {old.max_drop:g}"
+        yield warning(message, "a worse release can pass the behaviour check")
+    if new.runs < old.runs:
+        message = f"each scenario now runs {new.runs} times, not {old.runs}"
+        yield warning(message, "an answer that is only sometimes wrong is easier to miss")
 
 
 def _api(up: Upgrade) -> Iterator[Finding]:

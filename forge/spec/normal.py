@@ -5,9 +5,12 @@ import json
 from functools import cached_property
 from pathlib import PurePosixPath
 
+from pydantic import Field
+
 from forge.spec.models import (
     AgentSpec,
     Api,
+    Behaviour,
     Context,
     Guardrails,
     LlmStep,
@@ -31,6 +34,8 @@ class NormalSpec(Part):
     steps: dict[str, Step]
     moves: dict[str, str]
     guardrails: Guardrails
+    # Left out while nobody has set it, so that a hash made before it existed still holds.
+    behaviour: Behaviour = Field(default=Behaviour(), exclude_if=lambda value: value == Behaviour())
     api: Api
     # SHA-256 of each prompt file, so a changed prompt is a changed spec.
     prompts: dict[str, str]
@@ -62,6 +67,7 @@ def normalise(spec: AgentSpec, prompts: dict[str, bytes]) -> NormalSpec:
         steps={step.id: _step(step) for step in spec.steps},
         moves={move.from_: move.to for move in spec.moves},
         guardrails=spec.guardrails.model_copy(update={"redact": sorted(spec.guardrails.redact)}),
+        behaviour=spec.behaviour,
         api=spec.api,
         prompts={
             path: hashlib.sha256(text.replace(b"\r\n", b"\n")).hexdigest()
