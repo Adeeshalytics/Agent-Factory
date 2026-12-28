@@ -1,4 +1,4 @@
-"""Talks to a running agent through its admin endpoints, so forge needs no database access."""
+"""Talks to a running agent through the admin endpoints, so forge needs no database access."""
 
 from collections import Counter
 from typing import Any
@@ -9,10 +9,16 @@ from forge.lock.release import Release, parse_lock
 
 
 class AgentError(Exception):
-    pass
+    """No answer, so nobody knows whether anything has happened."""
+
+
+class AgentRefused(AgentError):
+    """The agent said no, and nothing has changed."""
 
 
 class RunningAgent:
+    """An agent behind its router."""
+
     def __init__(self, url: str, token: str) -> None:
         # Closing waits up to a minute for the work under way.
         self._http = httpx.Client(
@@ -20,21 +26,43 @@ class RunningAgent:
         )
         self.url = url
 
-    def release(self) -> Release:
-        """What is running now, in its own words. No file here could prove that."""
-        return parse_lock(self._send("GET", "/admin/release").text, f"the lock of {self.url}")
+    def states(self) -> dict[str, str]:
+        """Every release that was ever started, and what it does now."""
+        found = self._send("GET", "/admin/releases").json()["releases"]
+        return {each["release"]: each["state"] for each in found}
 
-    def waiting(self) -> dict[str, int]:
-        """How many cases have stopped at each step, whether paused or failed."""
-        cases = self._send("GET", "/admin/cases").json()["cases"]
-        return dict(sorted(Counter(case["step"] for case in cases).items()))
+    def current(self) -> Release | None:
+        """The release that takes new cases, in its own words. No file here could prove that."""
+        for version, state in self.states().items():
+            if state in ("open", "closed"):
+                return self.lock(version)
+        return None
 
-    def problems(self) -> list[str]:
-        found: list[str] = self._send("GET", "/admin/check").json()["problems"]
+    def lock(self, version: str) -> Release:
+        text = self._manage("GET", version, "lock").text
+        return parse_lock(text, f"the lock of release {version} at {self.url}")
+
+    def waiting(self) -> dict[str, dict[str, int]]:
+        """How many cases of each release have stopped at each step, whether paused or failed."""
+        found: dict[str, Counter[str]] = {}
+        for case in self._send("GET", "/admin/cases").json()["cases"]:
+            found.setdefault(case["release"], Counter())[case["step"]] += 1
+        return {version: dict(sorted(steps.items())) for version, steps in found.items()}
+
+    def problems(self, version: str, cases_of: str | None = None) -> list[str]:
+        """What keeps a release from working, also with the waiting cases of another one."""
+        query = f"?cases_of={cases_of}" if cases_of else ""
+        found: list[str] = self._manage("GET", version, f"check{query}").json()["problems"]
         return found
 
-    def set_open(self, release: Release, is_open: bool) -> None:
-        self._send("PUT", "/admin/intake", {"open": is_open, "release": release.hash})
+    def close(self, version: str) -> None:
+        self._manage("POST", version, "close")
+
+    def open(self, version: str, after: str | None = None, take_cases: bool = False) -> None:
+        self._manage("POST", version, "open", {"after": after, "take_cases": take_cases})
+
+    def _manage(self, method: str, version: str, action: str, body: Any = None) -> httpx.Response:
+        return self._send(method, f"/admin/releases/{version}/{action}", body)
 
     def _send(self, method: str, path: str, body: Any = None) -> httpx.Response:
         try:
@@ -46,5 +74,7 @@ class RunningAgent:
                 reason = response.json()["detail"]
             except (ValueError, KeyError, TypeError):
                 reason = f"HTTP {response.status_code}"
-            raise AgentError(f"the agent at {self.url} refused {method} {path}: {reason}")
+            # A server error may come from halfway through.
+            kind = AgentRefused if response.is_client_error else AgentError
+            raise kind(f"the agent at {self.url} refused {method} {path}: {reason}")
         return response

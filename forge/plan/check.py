@@ -1,6 +1,6 @@
 """The contract check: may this release replace that one?"""
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 
 from forge.lock.release import Release, numbers
@@ -20,6 +20,7 @@ class Plan:
     new: Release
     findings: list[Finding]
     needed: Bump | None
+    side_by_side: bool = False
 
     @property
     def version_problem(self) -> str | None:
@@ -45,17 +46,31 @@ class Plan:
         return self.has(Verdict.WARNING, Verdict.BEHAVIOUR)
 
 
-def compare(old: Release, new: Release, paused: Mapping[str, int] | None = None) -> Plan:
-    """Judge an upgrade. Without counts of paused cases, every approval may have some."""
+def compare(
+    old: Release,
+    new: Release,
+    paused: Mapping[str, int] | None = None,
+    side_by_side: bool = False,
+) -> Plan:
+    """Judge an upgrade. Without counts of paused cases, every approval may have some.
+
+    Side by side, the old release stays until its own cases are finished.
+    """
     if old.spec.name != new.spec.name:
         raise ValueError(f'"{old.spec.name}" and "{new.spec.name}" are different agents')
     findings = _judge(Upgrade(old, new, paused))
     # A version says what a release may break, whether or not a case is waiting today.
     versioned = findings if paused is None else [*findings, *_judge(Upgrade(old, new))]
-    return Plan(old, new, findings, max((f.bump for f in versioned), default=None))
+    needed = max((f.bump for f in versioned), default=None)
+    if side_by_side:
+        findings = _worst_first(finding.side_by_side() for finding in findings)
+    return Plan(old, new, findings, needed, side_by_side)
 
 
 def _judge(up: Upgrade) -> list[Finding]:
     rules = (step_rules, field_rules, tool_rules, setting_rules)
-    findings = dict.fromkeys(finding for rule in rules for finding in rule(up))
+    return _worst_first(dict.fromkeys(finding for rule in rules for finding in rule(up)))
+
+
+def _worst_first(findings: Iterable[Finding]) -> list[Finding]:
     return sorted(findings, key=lambda finding: ORDER.index(finding.verdict))

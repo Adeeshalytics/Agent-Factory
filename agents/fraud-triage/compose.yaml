@@ -1,15 +1,20 @@
-# One release of the agent. forge apply sets AGENT_IMAGE. Needs the services in the main compose.yaml.
-name: ${AGENT_PROJECT:-fraud-triage}
+# One release of the agent. forge apply sets every AGENT_ variable without a default, and starts each release as a
+# project of its own, so that two can run side by side. Only the router can reach them.
+name: ${AGENT_PROJECT:?set by forge apply}-${AGENT_SLOT:?set by forge apply}
 
 services:
   agent:
     image: ${AGENT_IMAGE:?set by forge apply}
+    labels:
+      agent.name: ${AGENT_PROJECT}
+      agent.version: ${AGENT_VERSION:?set by forge apply}
     environment:
       DATABASE_URL: ${AGENT_DATABASE_URL:-postgresql://postgres:postgres@postgres:5432/agent}
       TOOL_SERVERS: '{"bank": "http://bank-tools:8000/mcp"}'
       ADMIN_TOKEN: ${ADMIN_TOKEN:-local-admin}
-    ports:
-      - "127.0.0.1:${AGENT_PORT:-58100}:8000"
+    networks:
+      default:
+        aliases: ["${AGENT_PROJECT}-${AGENT_SLOT}"]
     stop_grace_period: 60s
     healthcheck:
       test: [CMD, .venv/bin/python, -c, "import urllib.request as r; r.urlopen('http://127.0.0.1:8000/health', timeout=2)"]

@@ -1,7 +1,7 @@
-"""Replaces a running release with a new one, or leaves the old one running as it was.
+"""Puts a new release in front of a running one, or leaves the old one as it was.
 
-The new release starts closed and saves nothing until it has passed its smoke test, so going back
-before that loses nothing.
+The new release starts next to the old one and gets no case before it has passed its smoke test.
+The old one hands over its waiting cases, or stays until it has finished them.
 """
 
 import json
@@ -10,10 +10,11 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
 
+from forge.apply.agent import AgentError, AgentRefused
 from forge.lock.release import LockError, Release, current, lock_path, read_lock
 from forge.plan.check import Plan, compare
 
-FORMAT = "plan/v1"
+FORMAT = "plan/v2"
 
 Tell = Callable[[str], None]
 
@@ -26,18 +27,27 @@ class NewPlanNeeded(ApplyError):
     """What was judged is not what is there now."""
 
 
+class Unclear(ApplyError):
+    """Nobody knows whether the new release has taken over, so nothing may be undone."""
+
+
 class Agent(Protocol):
-    def release(self) -> Release: ...
-    def waiting(self) -> dict[str, int]: ...
-    def problems(self) -> list[str]: ...
-    def set_open(self, release: Release, is_open: bool) -> None: ...
+    def states(self) -> dict[str, str]: ...
+    def current(self) -> Release | None: ...
+    def lock(self, version: str) -> Release: ...
+    def waiting(self) -> dict[str, dict[str, int]]: ...
+    def problems(self, version: str, cases_of: str | None = None) -> list[str]: ...
+    def close(self, version: str) -> None: ...
+    def open(self, version: str, after: str | None = None, take_cases: bool = False) -> None: ...
 
 
 class Deployer(Protocol):
     def build(self, release: Release) -> None: ...
-    def has(self, release: Release) -> bool: ...
     def is_deployed(self) -> bool: ...
+    def start_router(self) -> None: ...
     def start(self, release: Release) -> None: ...
+    def stop(self, version: str) -> None: ...
+    def started(self) -> list[str]: ...
 
 
 @dataclass(frozen=True)
@@ -50,6 +60,8 @@ class SavedPlan:
     # Nothing for a first deployment.
     old: str | None
     findings: list[list[str]]
+    # Whether the old release stays to finish its cases.
+    side_by_side: bool = False
 
     def write(self, path: Path) -> None:
         text = json.dumps({"format": FORMAT, **vars(self)}, indent=2, ensure_ascii=False)
@@ -85,84 +97,107 @@ def locked(spec: Path) -> Release:
 def apply(saved: SavedPlan, new: Release, agent: Agent, deployer: Deployer, tell: Tell) -> None:
     if new.hash != saved.new:
         raise NewPlanNeeded("the new release has changed since the plan was made")
-    old = agent.release() if deployer.is_deployed() else None
+    old = agent.current() if deployer.is_deployed() else None
     if old is not None and old.hash == new.hash:
         # An earlier attempt may have stopped halfway.
-        tell(f"{new.title} is already running")
+        tell(f"{new.title} is already the current release")
         _check(new, agent)
-        _open(new, agent, tell)
+        agent.open(new.spec.version)
+        _clean_up(agent, deployer, tell)
         return
     if (old.hash if old else None) != saved.old:
         raise NewPlanNeeded("another release is running than when the plan was made")
 
     tell(f"building {new.title}")
     deployer.build(new)
-    if old is None:
-        _deploy(new, agent, deployer, tell)
-        _open(new, agent, tell)
-        return
-    if not deployer.has(old):
-        raise ApplyError(f"the image of {old.title} is not here, so there would be no way back")
-
-    replaced = False
+    deployer.start_router()
     try:
-        tell(f"closing {old.title}: new cases and answers have to wait")
-        agent.set_open(old, False)
-        waiting = agent.waiting()
-        tell(f"{sum(waiting.values())} cases are waiting")
-        fresh = compare(old, new, waiting)
-        if fresh.is_blocked or findings_of(fresh) != saved.findings:
-            raise NewPlanNeeded("the waiting cases have changed since the plan was made")
-        replaced = True
-        _deploy(new, agent, deployer, tell)
-    except BaseException as error:
-        _go_back(old, agent, deployer, replaced, tell, error)
+        tell(f"starting {new.title}" + (f" next to {old.spec.version}" if old else ""))
+        deployer.start(new)
+        _check(new, agent)
+        if old and not saved.side_by_side:
+            _close(old, new, saved, agent, tell)
+        _switch(old, new, saved.side_by_side, agent)
+    except Unclear:
         raise
-    # From here on the new release may change cases, so there is no going back.
-    _open(new, agent, tell)
-
-
-def _deploy(new: Release, agent: Agent, deployer: Deployer, tell: Tell) -> None:
-    tell(f"starting {new.title}")
-    deployer.start(new)
-    _check(new, agent)
-
-
-def _open(new: Release, agent: Agent, tell: Tell) -> None:
-    try:
-        agent.set_open(new, True)
-    except Exception as error:
-        raise ApplyError(
-            f"{new.title} is running and passed its smoke test, but may still be closed: {error}\n"
-            "run forge apply again to open it"
-        ) from error
+    except BaseException as error:
+        _go_back(old, new, agent, deployer, tell, error)
+        raise
     tell(f"{new.title} is open")
+    if old and saved.side_by_side:
+        count = sum(agent.waiting().get(old.spec.version, {}).values())
+        tell(f"{old.title} finishes its {count} waiting cases and then shuts down")
+    _clean_up(agent, deployer, tell)
 
 
-def _check(new: Release, agent: Agent) -> None:
+def _check(new: Release, agent: Agent, cases_of: Release | None = None) -> None:
     """The smoke test: the right release, the tools it was built for, and every waiting case."""
-    if agent.release().hash != new.hash:
+    version = new.spec.version
+    if agent.lock(version).hash != new.hash:
         raise ApplyError(f"the address does not lead to {new.title}")
-    if problems := agent.problems():
+    if problems := agent.problems(version, cases_of.spec.version if cases_of else None):
         raise ApplyError("the smoke test failed:\n  " + "\n  ".join(problems))
 
 
+def _close(old: Release, new: Release, saved: SavedPlan, agent: Agent, tell: Tell) -> None:
+    """Hold everything still, and make sure that the plan is true for the cases there are now."""
+    tell(f"closing {old.title}: new cases and answers have to wait")
+    agent.close(old.spec.version)
+    waiting = agent.waiting().get(old.spec.version, {})
+    tell(f"{sum(waiting.values())} cases are waiting")
+    fresh = compare(old, new, waiting)
+    if fresh.is_blocked or findings_of(fresh) != saved.findings:
+        raise NewPlanNeeded("the waiting cases have changed since the plan was made")
+    _check(new, agent, cases_of=old)
+
+
+def _switch(old: Release | None, new: Release, side_by_side: bool, agent: Agent) -> None:
+    """The point of no return: from here on the new release may change cases."""
+    take_cases = old is not None and not side_by_side
+    try:
+        agent.open(new.spec.version, old.spec.version if old else None, take_cases)
+    except AgentRefused:
+        raise
+    except BaseException as error:
+        # The answer is missing, not necessarily the switch.
+        try:
+            if agent.states().get(new.spec.version) == "open":
+                return
+        except AgentError:
+            pass
+        raise Unclear(
+            f"{new.title} may or may not have taken over: {error or type(error).__name__}\n"
+            "run forge apply again to finish. Until then the agent may be closed"
+        ) from error
+
+
 def _go_back(
-    old: Release,
+    old: Release | None,
+    new: Release,
     agent: Agent,
     deployer: Deployer,
-    replaced: bool,
     tell: Tell,
     error: BaseException,
 ) -> None:
+    """The old release has never stopped, so it only has to be opened again."""
     try:
-        if replaced:
-            tell(f"going back to {old.title}")
-            deployer.start(old)
-        agent.set_open(old, True)
+        if old and agent.states()[old.spec.version] == "closed":
+            agent.open(old.spec.version)
+            tell(f"{old.title} is open again")
     except Exception as second:
         raise ApplyError(
             f"{error}\ngoing back failed too: {second}\n"
-            f"{old.title} has to be started and opened by hand. No case was changed."
+            f"{old.title if old else new.title} may still be closed. No case was changed: "
+            "run forge apply again"
         ) from error
-    tell(f"{old.title} is open again")
+    finally:
+        deployer.stop(new.spec.version)
+
+
+def _clean_up(agent: Agent, deployer: Deployer, tell: Tell) -> None:
+    """Remove releases that have no cases left, and those that never opened."""
+    states = agent.states()
+    for version in deployer.started():
+        if states.get(version, "new") in ("new", "retired"):
+            deployer.stop(version)
+            tell(f"removed {version}")

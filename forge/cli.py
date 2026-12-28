@@ -20,6 +20,7 @@ from forge.lock.release import (
     current,
     earlier,
     lock_path,
+    numbers,
     read_lock,
     write_lock,
 )
@@ -153,6 +154,10 @@ def plan_command(
         Path | None, typer.Option(help="Save the plan here for forge apply. Needs --url")
     ] = None,
     token: Token = LOCAL_TOKEN,
+    side_by_side: Annotated[
+        bool,
+        typer.Option("--side-by-side", help="Keep the old release until its cases are finished"),
+    ] = False,
     accept_warnings: Annotated[
         bool, typer.Option("--accept-warnings", help="Exit with 0 if there are only warnings")
     ] = False,
@@ -163,14 +168,15 @@ def plan_command(
     try:
         release = current(spec)
         waiting = None
-        if url and Compose(spec.parent).is_deployed():
-            agent = RunningAgent(url, token)
-            old, waiting = agent.release(), agent.waiting()
-        elif url:
+        if url:
             old = None
+            if Compose(spec.parent, release.spec.name).is_deployed():
+                agent = RunningAgent(url, token)
+                old, everywhere = agent.current(), agent.waiting()
+                waiting = everywhere.get(old.spec.version, {}) if old else None
         else:
             old = read_lock(from_) if from_ else earlier(spec.parent, release)
-        plan = compare(old, release, waiting) if old else None
+        plan = compare(old, release, waiting, side_by_side) if old else None
     except (SpecError, GenerateError, LockError, AgentError, DeployError, ValueError) as error:
         typer.echo(str(error), err=True)
         raise typer.Exit(FAILED) from None
@@ -179,6 +185,11 @@ def plan_command(
     else:
         _show(plan, waiting)
         if plan.is_blocked:
+            if not side_by_side and not compare(plan.old, release, waiting, True).is_blocked:
+                typer.echo(
+                    f"\nIt can run next to {plan.old.spec.version}, which then finishes its own "
+                    "cases: add --side-by-side"
+                )
             raise typer.Exit(BLOCKED)
     if url and out:
         SavedPlan(
@@ -187,6 +198,7 @@ def plan_command(
             new=release.hash,
             old=old.hash if old else None,
             findings=findings_of(plan),
+            side_by_side=side_by_side,
         ).write(out)
         typer.echo(f"\nSaved in {out}. Nothing has changed yet: run forge apply {out}")
     if plan is None:
@@ -203,14 +215,16 @@ def apply_command(
     ] = False,
     token: Token = LOCAL_TOKEN,
 ) -> None:
-    """Replace the running release, or go back to it if anything goes wrong."""
+    """Switch to the new release, or stay with the running one if anything goes wrong."""
     try:
         saved = SavedPlan.read(plan)
         if not accept_warnings and any(verdict != "SAFE" for verdict, _ in saved.findings):
             typer.echo("the plan has warnings: look at them, then add --accept-warnings", err=True)
             raise typer.Exit(WARNINGS)
         spec = Path(saved.spec)
-        apply(saved, locked(spec), RunningAgent(saved.url, token), Compose(spec.parent), typer.echo)
+        new = locked(spec)
+        deployer = Compose(spec.parent, new.spec.name)
+        apply(saved, new, RunningAgent(saved.url, token), deployer, typer.echo)
     except NewPlanNeeded as error:
         typer.echo(f"{error}: run forge plan again", err=True)
         raise typer.Exit(BLOCKED) from None
@@ -221,11 +235,31 @@ def apply_command(
         raise typer.Exit(FAILED) from None
 
 
+@app.command()
+def status(
+    url: Annotated[str, typer.Argument(help="Address of the running agent")],
+    token: Token = LOCAL_TOKEN,
+) -> None:
+    """Show the releases of a running agent and where their cases wait."""
+    try:
+        agent = RunningAgent(url, token)
+        states, waiting = agent.states(), agent.waiting()
+    except AgentError as error:
+        typer.echo(str(error), err=True)
+        raise typer.Exit(FAILED) from None
+    for version in sorted(states, key=numbers):
+        if states[version] in ("open", "closed", "draining"):
+            typer.echo(f"{version:<10}{states[version]:<10}{_places(waiting.get(version, {}))}")
+
+
+def _places(waiting: dict[str, int]) -> str:
+    return ", ".join(f'{count} at "{step}"' for step, count in waiting.items()) or "none"
+
+
 def _show(plan: Plan, waiting: dict[str, int] | None = None) -> None:
     typer.echo(f"{plan.old.title} -> {plan.new.spec.version}")
     if waiting is not None:
-        places = ", ".join(f'{count} at "{step}"' for step, count in waiting.items())
-        typer.echo(f"Waiting cases: {places or 'none'}")
+        typer.echo(f"Waiting cases: {_places(waiting)}")
     typer.echo()
     for finding in plan.findings:
         typer.echo(f"{finding.verdict.value:<11}{finding.message}")

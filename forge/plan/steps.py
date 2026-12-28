@@ -2,7 +2,7 @@
 
 from collections.abc import Iterable, Iterator
 
-from forge.plan.findings import Finding, behaviour, breaking, safe, warning
+from forge.plan.findings import Finding, Verdict, behaviour, breaking, for_cases, safe, warning
 from forge.plan.upgrade import Upgrade
 from forge.spec.models import (
     AgentStep,
@@ -18,7 +18,7 @@ def step_rules(up: Upgrade) -> Iterator[Finding]:
     old, new = up.old.spec, up.new.spec
     for name in up.old_names:
         if name not in up.kept:
-            yield _lost(up, name)
+            yield for_cases(_lost(up, name))
         elif name in old.steps and name not in new.steps:
             yield safe(f'step "{name}" renamed to "{up.kept[name]}"', "declared under moves")
         elif name in old.moves and name in new.moves and _is_empty(up, name):
@@ -100,12 +100,13 @@ def _changed(up: Upgrade, old: Step, new: Step) -> Iterator[Finding]:
             if old.card != new.card:
                 yield behaviour(f'{name} asks the agent "{new.card}", not "{old.card}"')
         case ApprovalStep(), ApprovalStep():
-            # A narrower field is reported with the state.
-            if old.output != new.output and (gone := old.routes.keys() - new.routes.keys()):
-                yield breaking(
+            if gone := old.routes.keys() - new.routes.keys():
+                finding = breaking(
                     f"{name} no longer accepts the answer {_list(sorted(gone))}",
                     "whoever answers a paused case may still send it",
                 )
+                # They may send it to a new case too.
+                yield for_cases(finding, Verdict.WARNING)
     if isinstance(old, LlmStep | CodeStep | ApprovalStep) and isinstance(new, type(old)):
         renames = up.renamed_fields
         if sorted(renames.get(n, n) for n in old.output) != sorted(new.output):
@@ -127,7 +128,7 @@ def _write_keys(up: Upgrade, old: ToolsStep, new: ToolsStep) -> Iterator[Finding
             reason = "a case that failed after this write would send it again under another key"
             fix = f'keep "{tool}" as call {old.use.index(tool) + 1}'
             stuck = up.paused is not None and up.paused.get(old.id, 0) > 0
-            yield (breaking if stuck else warning)(message, reason, fix)
+            yield for_cases((breaking if stuck else warning)(message, reason, fix))
 
 
 def _ways(step: Step) -> dict[str, str]:
