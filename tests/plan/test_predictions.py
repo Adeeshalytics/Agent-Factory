@@ -13,7 +13,7 @@ from typing import Any
 
 import pytest
 from fraud_triage.graph import build_graph as build_old
-from jsonschema import validate  # type: ignore[import-untyped]
+from jsonschema import validate
 from langchain_core.runnables import RunnableConfig
 from langgraph.checkpoint.postgres import PostgresSaver
 

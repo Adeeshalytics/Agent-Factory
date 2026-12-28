@@ -63,7 +63,7 @@ def test_the_generated_tests_and_types_pass(loop: Path) -> None:
 def test_a_loop_runs_custom_code_and_writes_once(refund_desk: Any) -> None:
     shop, seen = Shop(), []
 
-    def price(known: dict[str, Any]) -> Any:
+    def price(prompt: str, known: dict[str, Any]) -> Any:
         seen.append(known)
         return {"amount": 12.5}
 

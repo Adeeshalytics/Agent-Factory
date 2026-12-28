@@ -106,8 +106,15 @@ def saved(
     new: Release = SAFE, cases: dict[str, int] | None = None, side_by_side: bool = False
 ) -> SavedPlan:
     plan = compare(OLD, new, cases or {"analyst_check": 12}, side_by_side)
-    findings = findings_of(plan)
-    return SavedPlan("agent.yaml", "http://agent", new.hash, OLD.hash, findings, side_by_side)
+    return SavedPlan(
+        spec="agent.yaml",
+        url="http://agent",
+        new=new.hash,
+        old=OLD.hash,
+        findings=findings_of(plan),
+        needs_a_look=plan.needs_a_look,
+        side_by_side=side_by_side,
+    )
 
 
 def run(world: World, plan: SavedPlan | None = None, new: Release = SAFE) -> None:
@@ -273,7 +280,7 @@ def test_a_plan_is_only_good_for_the_releases_it_compared() -> None:
 def test_the_first_release() -> None:
     world = World(running=None)
 
-    run(world, SavedPlan("agent.yaml", "http://agent", SAFE.hash, None, []))
+    run(world, SavedPlan("agent.yaml", "http://agent", SAFE.hash, None, [], False))
 
     assert world.did == [*STARTED, "open_2"]
 

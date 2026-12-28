@@ -63,14 +63,14 @@ def compare(
     versioned = findings if paused is None else [*findings, *_judge(Upgrade(old, new))]
     needed = max((f.bump for f in versioned), default=None)
     if side_by_side:
-        findings = _worst_first(finding.side_by_side() for finding in findings)
+        findings = worst_first(finding.side_by_side() for finding in findings)
     return Plan(old, new, findings, needed, side_by_side)
 
 
 def _judge(up: Upgrade) -> list[Finding]:
     rules = (step_rules, field_rules, tool_rules, setting_rules)
-    return _worst_first(dict.fromkeys(finding for rule in rules for finding in rule(up)))
+    return worst_first(dict.fromkeys(finding for rule in rules for finding in rule(up)))
 
 
-def _worst_first(findings: Iterable[Finding]) -> list[Finding]:
+def worst_first(findings: Iterable[Finding]) -> list[Finding]:
     return sorted(findings, key=lambda finding: ORDER.index(finding.verdict))

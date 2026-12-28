@@ -1,10 +1,12 @@
 """Calls to MCP tool servers."""
 
 import asyncio
+from functools import partial
 from typing import Any
 
 from langchain_core.runnables import RunnableConfig
-from mcp import Client
+
+from runtime.tracing import span
 
 
 class ToolCallError(RuntimeError):
@@ -13,8 +15,13 @@ class ToolCallError(RuntimeError):
 
 class McpServer:
     def __init__(self, url: str, timeout: float = 30) -> None:
+        # Takes seconds to load, and a scenario run has no server.
+        from mcp import Client
+
         self._url = url
-        self._timeout = timeout
+        self._connect = partial(
+            Client, url, read_timeout_seconds=timeout, keep_open_on_network_error=True
+        )
 
     def tools(self) -> list[dict[str, Any]]:
         """What each tool takes and returns, by name."""
@@ -22,9 +29,7 @@ class McpServer:
 
     async def _tools(self) -> list[dict[str, Any]]:
         tools = []
-        async with Client(
-            self._url, read_timeout_seconds=self._timeout, keep_open_on_network_error=True
-        ) as client:
+        async with self._connect() as client:
             cursor = None
             while True:
                 page = await client.list_tools(cursor=cursor)
@@ -45,13 +50,12 @@ class McpServer:
     def call(self, tool: str, arguments: dict[str, Any]) -> Any:
         """The structured result of a tool. Inputs without a value are left out."""
         given = {name: value for name, value in arguments.items() if value is not None}
-        return asyncio.run(self._call(tool, given))
+        with span(f"tool {tool}"):
+            return asyncio.run(self._call(tool, given))
 
     async def _call(self, tool: str, arguments: dict[str, Any]) -> Any:
         try:
-            async with Client(
-                self._url, read_timeout_seconds=self._timeout, keep_open_on_network_error=True
-            ) as client:
+            async with self._connect() as client:
                 result = await client.call_tool(tool, arguments)
         except Exception as error:
             raise ToolCallError(f"{tool} at {self._url} failed: {cause(error)}") from error

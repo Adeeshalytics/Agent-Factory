@@ -3,6 +3,7 @@
 import hashlib
 import keyword
 import re
+import shutil
 import sys
 from collections.abc import Iterator
 from dataclasses import dataclass
@@ -65,6 +66,19 @@ def generate(path: Path) -> Built:
     texts = _texts(agent)
     _write(agent.folder, texts)
     return Built(agent.folder, sorted(texts), agent.bound.notes)
+
+
+def lay_out(path: Path, target: Path) -> str:
+    """Write the package as the spec gives it now into another folder, with the custom code."""
+    agent = design(path)
+    package = target / agent.folder.name
+    package.mkdir()
+    for name, text in _texts(agent).items():
+        (package / name).write_text(text, encoding="utf-8", newline="\n")
+    if (own := agent.folder / "extensions").is_dir():
+        ignored = shutil.ignore_patterns("__pycache__")
+        shutil.copytree(own, package / "extensions", ignore=ignored)
+    return package.name
 
 
 def outdated(agent: Design) -> list[str]:

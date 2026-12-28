@@ -134,6 +134,11 @@ def create_router(releases: Releases, admin_token: str) -> FastAPI:
         found = [case for case in releases.cases() if status in (None, case["status"])]
         return {"cases": found}
 
+    @admin.get("/cases/{case}/record")
+    def record(case: str, request: Request, body: Body) -> Response:
+        path = f"/admin/cases/{case}/record"
+        return releases.send(lambda: releases.of_case(case), path, request, body)
+
     @admin.get("/releases")
     def list_releases() -> dict[str, Any]:
         return {"releases": releases.all()}

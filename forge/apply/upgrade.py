@@ -14,7 +14,7 @@ from forge.apply.agent import AgentError, AgentRefused
 from forge.lock.release import LockError, Release, current, lock_path, read_lock
 from forge.plan.check import Plan, compare
 
-FORMAT = "plan/v2"
+FORMAT = "plan/v3"
 
 Tell = Callable[[str], None]
 
@@ -59,7 +59,10 @@ class SavedPlan:
     new: str
     # Nothing for a first deployment.
     old: str | None
+    # Before any scenario was run, so that they can be compared again without running one.
     findings: list[list[str]]
+    # Whether somebody has to accept warnings first.
+    needs_a_look: bool
     # Whether the old release stays to finish its cases.
     side_by_side: bool = False
 

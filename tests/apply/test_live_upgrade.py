@@ -132,13 +132,23 @@ def test_twelve_paused_cases_survive_an_upgrade(demo: Demo) -> None:
     demo.edit("\nguardrails", "\nmoves: [{from: analyst_check, to: human_review}]\n\nguardrails")
     demo.edit("The customer an alert is about.", "Another tool.", "tools/bank.json")
     demo.release()
-    assert demo.plan().exit_code == 3
-    assert demo.apply().exit_code == 3
-    failed = demo.apply("--accept-warnings")
+    tested = demo.plan()
+    assert "SAFE       200 of 200 scenario runs pass (was 200)" in tested.stdout, tested.output
+    assert tested.exit_code == 0
+    failed = demo.apply()
     assert failed.exit_code == 1, failed.output
     assert 'tool "get_customer" is not the one this release was built for' in failed.stderr
     assert "closing" not in failed.stdout
     assert demo.answer(waiting[0], "escalate")["status"] == "finished"
+
+    # A worse prompt, next to the release that is running
+    prompt = demo.spec.parent / "prompts" / "assess.md"
+    good_prompt = prompt.read_text(encoding="utf-8")
+    prompt.write_text("Rate the fraud risk of this alert.", encoding="utf-8")
+    worse = demo.plan()
+    assert worse.exit_code == 2, worse.output
+    assert 'BLOCKED    prompt changed in "assess"' in worse.stdout
+    prompt.write_text(good_prompt, encoding="utf-8")
 
     # The good upgrade
     demo.edit("Another tool.", "The customer an alert is about.", "tools/bank.json")
@@ -157,6 +167,15 @@ def test_twelve_paused_cases_survive_an_upgrade(demo: Demo) -> None:
         finished = list(many.map(demo.answer, waiting[1:], answers))
     assert {(case["status"], case["release"]) for case in finished} == {("finished", "2.0.1")}
     assert bank_count(demo) == opened_before + 8
+
+    # An answer that somebody disagrees with becomes a scenario.
+    asked = [str(demo.spec), waiting[1], "--url", demo.url, "--name", "lunch-was-fraud"]
+    added = CliRunner().invoke(app, ["add-scenario", *asked], input="high\n\ny\ny\n")
+    assert added.exit_code == 0, added.output
+    assert "it fails now: risk is low, not high" in added.stdout
+    written = (demo.spec.parent / "scenarios" / "lunch-was-fraud.yaml").read_text()
+    assert "Lunch" not in written
+    assert "amount: 12.5" in written
 
 
 def test_a_change_that_cannot_be_declared_runs_beside_the_old_release(demo: Demo) -> None:
@@ -179,7 +198,7 @@ def test_a_change_that_cannot_be_declared_runs_beside_the_old_release(demo: Demo
     assert "add --side-by-side" in blocked.stdout
 
     demo.release()
-    assert demo.plan("--side-by-side").exit_code == 3
+    assert demo.plan("--side-by-side", "--no-scenarios").exit_code == 3
     # Callers go on all the while.
     done, late = threading.Event(), []
 

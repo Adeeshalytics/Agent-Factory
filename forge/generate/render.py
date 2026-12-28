@@ -51,7 +51,7 @@ def render(
     environment.filters |= {"literal": literal, "text_block": text_block, "camel": camel}
     steps = in_order(spec)
     state = {name: spec.state[name] for name in sorted(spec.state)}
-    samples = {name: _sample(kind_of_field(field)) for name, field in state.items()}
+    samples = {name: sample(kind_of_field(field)) for name, field in state.items()}
     values = {
         "spec": spec,
         "steps": steps,
@@ -187,7 +187,7 @@ def _tool(
     }
 
 
-def _sample(kind: Kind) -> Any:
+def sample(kind: Kind) -> Any:
     return kind.values[0] if kind.values else SAMPLES.get(next(iter(kind.types)), [])
 
 

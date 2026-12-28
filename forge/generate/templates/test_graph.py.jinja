@@ -28,7 +28,7 @@ class SampleTools:
 
 SAMPLE_MODEL = FakeModel({
 {%- for step in llm_steps %}
-{{ step.id | literal }}: lambda known: { {%- for name in step.output %}{{ name | literal }}: {{ samples[name] | literal }}, {% endfor %} },
+{{ step.id | literal }}: lambda prompt, known: { {%- for name in step.output %}{{ name | literal }}: {{ samples[name] | literal }}, {% endfor %} },
 {%- endfor %} })
 
 

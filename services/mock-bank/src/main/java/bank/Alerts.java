@@ -10,7 +10,7 @@ import org.springframework.stereotype.Component;
 class Alerts {
     record Customer(String id, String name) {}
 
-    record Transaction(double amount, boolean newDevice) {}
+    record Transaction(double amount, boolean newDevice, String note) {}
 
     record Alert(Customer customer, List<Transaction> transactions) {}
 
@@ -19,15 +19,16 @@ class Alerts {
                     "alert-1",
                     new Alert(
                             new Customer("customer-1", "Sample Customer"),
-                            List.of(new Transaction(5000, false), new Transaction(40, false))),
+                            List.of(new Transaction(5000, false, "Invoice 4411"),
+                                    new Transaction(40, false, "Groceries"))),
                     "alert-2",
                     new Alert(
                             new Customer("customer-2", "Second Sample"),
-                            List.of(new Transaction(9000, true))),
+                            List.of(new Transaction(9000, true, "Urgent transfer"))),
                     "alert-3",
                     new Alert(
                             new Customer("customer-3", "Third Sample"),
-                            List.of(new Transaction(12.5, false))));
+                            List.of(new Transaction(12.5, false, "Lunch"))));
 
     Optional<Alert> find(String id) {
         return Optional.ofNullable(alerts.get(id));

@@ -8,7 +8,7 @@ running agent where cases wait, whether paused or failed. Without it, every appr
 | `BLOCKED` | Not allowed in any version |
 | `BREAKING` | A paused case, a caller or the old release would fail |
 | `WARNING` | Probably harmless, but a person should look |
-| `BEHAVIOUR` | No case is lost, but answers may differ. Not tested yet |
+| `BEHAVIOUR` | No case is lost, but answers may differ. The [scenarios](#behaviour) decide |
 | `SAFE` | Nothing to do |
 
 ## Steps
@@ -54,8 +54,31 @@ A tool server is shared by both releases, so a change must also suit the old one
 | Change | Verdict |
 | --- | --- |
 | API scope changed | Breaking |
-| Lower limits, field no longer redacted, feature changed or removed, package version changed | Warning |
+| Lower limits, looser limits for the behaviour check, field no longer redacted, feature changed or removed, package version changed | Warning |
 | Prompt, model, custom code, generator or runtime changed | Behaviour |
+
+## Behaviour
+
+If the rules leave a `BEHAVIOUR` or `WARNING` and nothing is blocked yet, every scenario runs five times on each
+release: the new one from its files, the old one in the image that `forge apply` built. Tools are played from the
+scenario. Plain code scores the runs.
+
+| Result | Verdict for every behaviour change |
+| --- | --- |
+| A critical scenario fails in any run of the new release, even if it failed before | Blocked |
+| The pass rate falls by more than 5 points | Blocked |
+| It falls by less, or one scenario gets clearly worse while others make up for it | Warning |
+| Anything else | Safe |
+| The old image is not on this computer, and no critical scenario fails | Stays `BEHAVIOUR` |
+
+Both numbers can be changed in `agent.yaml`:
+
+```yaml
+behaviour: {runs: 5, max_drop: 5}
+```
+
+A scenario that expects something only the new release can do counts as failed on the old one, which makes room for a
+drop elsewhere. The count after "was" shows it.
 
 ## Versions and exit codes
 
@@ -66,7 +89,7 @@ depend on how many cases happen to be paused.
 | --- | --- |
 | 0 | Safe |
 | 1 | The command failed |
-| 2 | Blocked by a breaking change or a version that is too low |
+| 2 | Blocked by a breaking change, by the scenarios or by a version that is too low |
 | 3 | Warnings or behaviour changes; `--accept-warnings` turns this into 0 |
 
 ## Side by side

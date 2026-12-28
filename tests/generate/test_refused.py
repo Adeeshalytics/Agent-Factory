@@ -100,7 +100,11 @@ def test_refused(case: str, demo: Path, edit: Edit) -> None:
         generate(demo / "agent.yaml")
 
     assert message in str(refused.value)
-    assert {path.name for path in demo.iterdir() if path.is_dir()} == {"prompts", "tools"}
+    assert {path.name for path in demo.iterdir() if path.is_dir()} == {
+        "prompts",
+        "scenarios",
+        "tools",
+    }
 
 
 def test_the_analyst_is_warned_of_values_that_can_change_after_the_decision(

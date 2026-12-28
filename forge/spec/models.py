@@ -175,6 +175,14 @@ class Guardrails(Part):
     redact: list[Identifier] = []
 
 
+class Behaviour(Part):
+    """When a release that answers differently is still good enough."""
+
+    runs: int = Field(default=5, ge=1, le=100)
+    # How many points the pass rate of all scenario runs may fall.
+    max_drop: float = Field(default=5, ge=0, le=100, allow_inf_nan=False)
+
+
 class Scopes(Part):
     start: Text = "cases.write"
     approve: Text = "cases.approve"
@@ -196,6 +204,7 @@ class AgentSpec(Part):
     steps: list[Step] = Field(min_length=1)
     moves: list[Move] = []
     guardrails: Guardrails = Guardrails()
+    behaviour: Behaviour = Behaviour()
     api: Api = Api()
 
 

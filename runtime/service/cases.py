@@ -17,6 +17,7 @@ from psycopg import Connection
 from psycopg.rows import DictRow
 
 from runtime.service.store import Pool, create_tables
+from runtime.tracing import span
 
 Graph = CompiledStateGraph[Any, Any, Any, Any]
 
@@ -98,6 +99,16 @@ class Cases:
             interrupts = self._graph.get_state(_config(case)).interrupts
             found["question"] = interrupts[0].value if interrupts else None
         return found
+
+    def record(self, case: str) -> list[dict[str, Any]]:
+        """What every step of a case left behind, oldest first, beginning with what it was given."""
+        self.get(case, check_mine=False)
+        past = reversed(list(self._graph.get_state_history(_config(case))))
+        return [
+            {"step": task.name, "wrote": task.result or {}}
+            for state in past
+            for task in state.tasks
+        ]
 
     # What an upgrade needs
 
@@ -237,7 +248,8 @@ class Cases:
 
     def _run(self, case: str, given: Any) -> dict[str, Any]:
         try:
-            self._graph.invoke(given, _config(case))
+            with span("case", {"agent.case": case, "agent.release": self._release}):
+                self._graph.invoke(given, _config(case))
         except Exception:
             # The error may quote personal data, so callers only learn where the case stopped.
             log.exception("case %s failed", case)

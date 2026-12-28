@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict
 
+from runtime.models import redact
 from runtime.service.cases import Cases, Refused
 from runtime.state import Fields, StateError
 from runtime.tools import McpServer, cause
@@ -46,6 +47,7 @@ def create_app(
     servers: Mapping[str, McpServer],
     lock: dict[str, Any],
     admin_token: str,
+    hidden: list[str],
 ) -> FastAPI:
     app = FastAPI(title=lock["spec"]["name"], version=lock["spec"]["version"])
     app.add_exception_handler(Refused, refused)
@@ -90,6 +92,10 @@ def create_app(
     def check(cases_of: str | None = None) -> dict[str, list[str]]:
         lost = cases.lost(cases_of) if cases_of else []
         return {"problems": [*_tool_problems(servers, lock), *lost]}
+
+    @admin.get("/cases/{case}/record")
+    def record(case: str) -> dict[str, Any]:
+        return {"lock": lock, "steps": redact(cases.record(case), hidden)}
 
     @admin.post("/close")
     def close() -> dict[str, str]:

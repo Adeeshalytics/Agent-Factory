@@ -42,7 +42,7 @@ def load_spec(path: Path) -> NormalSpec:
     try:
         spec = AgentSpec.model_validate(source.data)
     except ValidationError as error:
-        raise _spec_error(path, source, _explain(error, source)) from error
+        raise _spec_error(path, source, explain(error, source)) from error
 
     prompts: dict[str, bytes] = {}
     issues = [*check(spec), *_read_prompts(spec, path.parent, prompts)]
@@ -87,7 +87,7 @@ def _read_prompts(spec: AgentSpec, folder: Path, prompts: dict[str, bytes]) -> I
         prompts[prompt_path(written)] = text
 
 
-def _explain(error: ValidationError, source: Source) -> list[Issue]:
+def explain(error: ValidationError, source: Source) -> list[Issue]:
     issues = []
     for detail in error.errors():
         path = _locate(detail["loc"], source.data)
