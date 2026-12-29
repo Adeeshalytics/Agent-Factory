@@ -11,11 +11,23 @@ from functools import wraps
 
 from langgraph.errors import GraphBubbleUp
 from opentelemetry import trace
+from opentelemetry.context import attach, detach
 from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
 from opentelemetry.sdk.resources import Resource
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import BatchSpanProcessor
-from opentelemetry.trace import Span, Status, StatusCode
+from opentelemetry.sdk.trace.id_generator import RandomIdGenerator
+from opentelemetry.trace import (
+    NonRecordingSpan,
+    Span,
+    SpanContext,
+    Status,
+    StatusCode,
+    format_trace_id,
+)
+from opentelemetry.trace.propagation.tracecontext import TraceContextTextMapPropagator
+
+_headers = TraceContextTextMapPropagator()
 
 # Not the global one: libraries write their own traces there, and those may hold a case's data.
 _provider: trace.TracerProvider = trace.NoOpTracerProvider()
@@ -36,6 +48,35 @@ def send_traces(agent: str, version: str) -> None:
 def use(provider: trace.TracerProvider) -> None:
     global _provider
     _provider = provider
+
+
+@contextmanager
+def request_trace(
+    name: str, given: str | None, attributes: Mapping[str, str] | None = None
+) -> Iterator[str]:
+    """Go on with a trace that began in another process or thread, or begin one. Gives its id."""
+    before = _headers.extract({"traceparent": given} if given else {})
+    token = attach(before)
+    try:
+        with span(name, attributes) as current:
+            context = current.get_span_context()
+            if context.is_valid:
+                yield format_trace_id(context.trace_id)
+                return
+        # Nothing is recorded, but an error still needs an id that is the same everywhere.
+        ids = RandomIdGenerator()
+        made = SpanContext(ids.generate_trace_id(), ids.generate_span_id(), is_remote=False)
+        with trace.use_span(NonRecordingSpan(made)):
+            yield format_trace_id(made.trace_id)
+    finally:
+        detach(token)
+
+
+def traceparent() -> str | None:
+    """What request_trace needs to go on with the current trace."""
+    carrier: dict[str, str] = {}
+    _headers.inject(carrier)
+    return carrier.get("traceparent")
 
 
 @contextmanager

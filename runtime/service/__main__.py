@@ -15,7 +15,7 @@ from fastapi import FastAPI
 from langgraph.checkpoint.postgres import PostgresSaver
 
 from runtime.models import FakeModel, Model, ModelSettings
-from runtime.service.app import create_app
+from runtime.service.app import create_app, result_fields
 from runtime.service.cases import Cases
 from runtime.service.store import open_pool
 from runtime.tools import McpServer
@@ -31,7 +31,8 @@ def build(package: str, lock: dict[str, Any], environment: dict[str, str]) -> tu
     servers = {name: McpServer(url) for name, url in addresses.items()}
     model = _model(package, part["settings"].MODEL, environment)
     graph = part["graph"].build_graph(part["tools"].McpTools(servers), model, saver)
-    cases = Cases(pool, graph, lock["spec"]["name"], lock["spec"]["version"])
+    spec = lock["spec"]
+    cases = Cases(pool, graph, spec["name"], spec["version"], spec["api"], result_fields(lock))
     cases.prepare()
     app = create_app(
         cases,
@@ -74,4 +75,16 @@ if __name__ == "__main__":
     host = os.environ.get("HOST", "127.0.0.1")
     server = uvicorn.Server(uvicorn.Config(app, host=host, port=8000))
     threading.Thread(target=stop_when_over, args=[cases, server], daemon=True).start()
+    stopping = threading.Event()
+    workers = [
+        threading.Thread(target=cases.work_until, args=[stopping], daemon=True)
+        for _ in range(int(os.environ.get("WORKERS", "4")))
+    ]
+    for worker in workers:
+        worker.start()
     server.run()
+    # A job that is cut off here is done again after the next start.
+    stopping.set()
+    end = time.monotonic() + 40
+    for worker in workers:
+        worker.join(max(0, end - time.monotonic()))

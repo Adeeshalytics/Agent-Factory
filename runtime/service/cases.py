@@ -2,22 +2,28 @@
 
 The release that runs a case writes down where it stopped. A later release may not know that step,
 and LangGraph would then call the case finished.
+
+A request only saves a job. Workers do the jobs, and a case counts as running until its job is done.
 """
 
 import logging
+import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Collection
+from dataclasses import dataclass
 from typing import Any, LiteralString
 from uuid import uuid4
 
 from langchain_core.runnables import RunnableConfig
 from langgraph.graph.state import CompiledStateGraph
 from langgraph.types import Command
-from psycopg import Connection
+from psycopg import Connection, sql
 from psycopg.rows import DictRow
+from psycopg.types.json import Json, Jsonb
 
+from runtime.service.problems import Refused
 from runtime.service.store import Pool, create_tables
-from runtime.tracing import span
+from runtime.tracing import request_trace, traceparent
 
 Graph = CompiledStateGraph[Any, Any, Any, Any]
 
@@ -27,72 +33,122 @@ log = logging.getLogger(__name__)
 ELSEWHERE = 421
 
 
-class Refused(Exception):
-    """The request cannot be carried out, and nothing has changed."""
+@dataclass(frozen=True)
+class Asked:
+    """Who asks for something, and how to recognise the same request when it comes again."""
 
-    def __init__(self, status: int, reason: str) -> None:
-        super().__init__(reason)
-        self.status = status
+    client: str = ""
+    key: str | None = None
+    content: str = ""
+
+
+NOBODY = Asked()
 
 
 class Cases:
-    def __init__(self, pool: Pool, graph: Graph, agent: str, version: str) -> None:
+    def __init__(
+        self,
+        pool: Pool,
+        graph: Graph,
+        agent: str,
+        version: str,
+        api: dict[str, Any] | None = None,
+        results: Collection[str] = (),
+    ) -> None:
         self._pool = pool
         self._graph = graph
         self._agent = agent
         self._release = version
+        self._api = api
+        # The fields a caller sees once a case is finished.
+        self._results = results
+        # Jobs that a thread of this process is working on.
+        self._busy: set[int] = set()
+        self._claiming = threading.Lock()
+        self._waiting = threading.Semaphore(0)
 
     def prepare(self) -> None:
-        """Register the release, and settle cases it was running when its last process died.
+        """Register the release, and settle cases that count as running but have no job.
 
-        Only one process serves a release, so nobody else can be running them.
+        The jobs that the last process left behind are still there, and the workers go on with them.
         """
         create_tables(self._pool)
         with self._pool.connection() as db:
             db.execute(
-                "INSERT INTO releases (agent, release, state) VALUES (%s, %s, 'new')"
-                " ON CONFLICT DO NOTHING",
-                [self._agent, self._release],
+                "INSERT INTO releases (agent, release, state, api) VALUES (%s, %s, 'new', %s)"
+                " ON CONFLICT (agent, release) DO UPDATE SET api = excluded.api",
+                [self._agent, self._release, Jsonb(self._api)],
             )
-        for case in self.unfinished():
-            if case["status"] == "running":
-                self._settle(case["id"])
+            lost = db.execute(
+                "SELECT id FROM cases c WHERE agent = %s AND release = %s AND status = 'running'"
+                " AND NOT EXISTS (SELECT FROM jobs j WHERE j.agent = c.agent AND j.case_id = c.id)",
+                [self._agent, self._release],
+            ).fetchall()
+        for case in lost:
+            self._settle(case["id"])
 
     # What callers do
 
-    def start(self, given: dict[str, Any], first_step: str) -> dict[str, Any]:
-        case = uuid4().hex
-        with self._pool.connection() as db, db.transaction():
+    def start(
+        self, given: dict[str, Any], first_step: str, asked: Asked = NOBODY
+    ) -> dict[str, Any]:
+        def accept(db: Connection[DictRow]) -> dict[str, Any]:
             self._check_open(db, "open")
+            case = uuid4().hex
             db.execute(
-                "INSERT INTO cases (agent, id, status, step, release)"
-                " VALUES (%s, %s, 'running', %s, %s)",
-                [self._agent, case, first_step, self._release],
+                "INSERT INTO cases (agent, id, status, step, release, client)"
+                " VALUES (%s, %s, 'running', %s, %s, %s)",
+                [self._agent, case, first_step, self._release, asked.client],
             )
-        return self._run(case, given)
+            self._add_job(db, case, "start", given, None)
+            return self._accepted(case, first_step)
 
-    def answer(self, case: str, answer: str) -> dict[str, Any]:
+        return self._once(asked, accept)
+
+    def answer(self, case: str, answer: str, asked: Asked = NOBODY) -> dict[str, Any]:
         def check(state: Any) -> None:
             allowed = _answers(state.interrupts[0].response_schema)
             if answer not in allowed:
                 raise Refused(422, f"the answer must be one of: {', '.join(sorted(allowed))}")
 
-        self._take(case, "paused", check)
-        return self._run(case, Command(resume=answer))
+        return self._go_on(case, "paused", "answer", answer, check, asked)
 
-    def retry(self, case: str) -> dict[str, Any]:
+    def retry(self, case: str, asked: Asked = NOBODY) -> dict[str, Any]:
         """Run the step a case failed in once more."""
-        self._take(case, "failed", lambda state: None)
-        return self._run(case, None)
+        return self._go_on(case, "failed", "retry", None, lambda state: None, asked)
+
+    def cancel(self, case: str, asked: Asked = NOBODY) -> dict[str, Any]:
+        """Stop a case for good. A step that is under way is finished first."""
+
+        def accept(db: Connection[DictRow]) -> dict[str, Any]:
+            self._check_open(db, "open", "draining")
+            row = self._lock(db, case)
+            if row["status"] == "running":
+                self._change(db, case, cancel_requested=True)
+                return {**self._accepted(case, row["step"]), "cancelling": True}
+            if row["step"] is not None:
+                self._change(db, case, status="cancelled", step=None)
+                self._tell(db, case)
+            elif row["status"] != "cancelled":
+                raise Refused(409, f"the case is {row['status']} and cannot be cancelled")
+            return {**self._accepted(case, None), "status": "cancelled"}
+
+        return self._once(asked, accept)
 
     def get(self, case: str, check_mine: bool = True) -> dict[str, Any]:
         with self._pool.connection() as db:
             found = db.execute(
-                "SELECT id, status, step, release FROM cases WHERE agent = %s AND id = %s",
+                "SELECT id, status, step, release, cancel_requested, reason, result"
+                " FROM cases WHERE agent = %s AND id = %s",
                 [self._agent, case],
             ).fetchone()
         if found is None:
             raise Refused(404, "there is no such case")
+        extra = {"cancelling": "cancel_requested", "reason": "reason", "result": "result"}
+        columns = {name: found.pop(column) for name, column in extra.items()}
+        shown = {"running": "cancelling", "failed": "reason", "finished": "result"}
+        if (name := shown.get(found["status"])) and columns[name]:
+            found[name] = columns[name]
         if found["status"] == "paused":
             if check_mine:
                 self._check_mine(found)
@@ -109,6 +165,38 @@ class Cases:
             for state in past
             for task in state.tasks
         ]
+
+    # What the workers do
+
+    def work(self) -> bool:
+        """Do the oldest job that nobody works on yet. False if there is none.
+
+        Only one process serves a release, so it is enough to keep track in memory.
+        """
+        with self._claiming, self._pool.connection() as db:
+            job = db.execute(
+                "SELECT id, case_id, input, kind, checkpoint, trace FROM jobs"
+                " WHERE agent = %s AND release = %s AND NOT id = ANY(%s) ORDER BY id LIMIT 1",
+                [self._agent, self._release, list(self._busy)],
+            ).fetchone()
+            if job is None:
+                return False
+            self._busy.add(job["id"])
+        try:
+            self._settle(job["case_id"], self._run(job))
+        finally:
+            self._busy.discard(job["id"])
+        return True
+
+    def work_until(self, stopping: threading.Event) -> None:
+        while not stopping.is_set():
+            try:
+                if self.work():
+                    continue
+            except Exception:
+                log.exception("a job could not be done, and will be tried again")
+            # A new job wakes a worker at once.
+            self._waiting.acquire(timeout=1)
 
     # What an upgrade needs
 
@@ -167,18 +255,60 @@ class Cases:
 
     # Inside
 
-    def _take(self, case: str, status: LiteralString, check: Callable[[Any], None]) -> None:
-        """Mark a waiting case as running, so that nobody else can move it."""
-        # Before the transaction, which would otherwise hold one connection and wait for another.
-        state = self._graph.get_state(_config(case))
+    def _once(
+        self, asked: Asked, accept: Callable[[Connection[DictRow]], dict[str, Any]]
+    ) -> dict[str, Any]:
+        """Carry out a request, or give the first answer again if it has been carried out before.
+
+        The key is saved together with what the request changes, so there is never one without the
+        other. A second request with the same key waits here until the first is through.
+        """
         with self._pool.connection() as db, db.transaction():
-            self._check_open(db, "open", "draining")
-            row = db.execute(
-                "SELECT status, step, release FROM cases WHERE agent = %s AND id = %s FOR UPDATE",
-                [self._agent, case],
+            if asked.key is None:
+                answer = accept(db)
+            else:
+                mine = [self._agent, asked.client, asked.key]
+                is_new = db.execute(
+                    "INSERT INTO idempotency_keys (agent, client, key, content)"
+                    " VALUES (%s, %s, %s, %s) ON CONFLICT DO NOTHING RETURNING key",
+                    [*mine, asked.content],
+                ).fetchone()
+                where = " WHERE agent = %s AND client = %s AND key = %s"
+                if not is_new:
+                    saved = db.execute(
+                        "SELECT content, answer FROM idempotency_keys" + where, mine
+                    ).fetchone()
+                    assert saved is not None
+                    if saved["content"] != asked.content:
+                        reason = "this Idempotency-Key was used for another request"
+                        raise Refused(409, reason, "key_reused")
+                    found: dict[str, Any] = saved["answer"]
+                    return found
+                answer = accept(db)
+                db.execute("UPDATE idempotency_keys SET answer = %s" + where, [Json(answer), *mine])
+        self._waiting.release()
+        return answer
+
+    def _go_on(
+        self,
+        case: str,
+        status: LiteralString,
+        kind: LiteralString,
+        given: Any,
+        check: Callable[[Any], None],
+        asked: Asked,
+    ) -> dict[str, Any]:
+        """Accept a job for a waiting case, so that nobody else can move it."""
+        # Before the transaction, which would otherwise hold one connection and wait for another.
+        with self._pool.connection() as db:
+            seen = db.execute(
+                "SELECT updated_at FROM cases WHERE agent = %s AND id = %s", [self._agent, case]
             ).fetchone()
-            if row is None:
-                raise Refused(404, "there is no such case")
+        state = self._graph.get_state(_config(case))
+
+        def accept(db: Connection[DictRow]) -> dict[str, Any]:
+            self._check_open(db, "open", "draining")
+            row = self._lock(db, case)
             if row["step"] is not None:  # Any release can say that a case is over.
                 self._check_mine(row)
             if row["status"] != status:
@@ -186,15 +316,71 @@ class Cases:
             step = row["step"]
             if step is None:
                 raise Refused(409, "the case stopped before anything was saved: start a new one")
+            if seen is None or row["updated_at"] != seen["updated_at"]:
+                # It may wait at another question by now, which nobody has answered.
+                raise Refused(409, "the case has just changed: look at it again")
             if not self._sees(state, step):
                 # Resuming anyway would change nothing and report the case as finished.
                 raise Refused(409, f'release {self._release} does not know the step "{step}"')
             check(state)
-            db.execute(
-                "UPDATE cases SET status = 'running', updated_at = now()"
-                " WHERE agent = %s AND id = %s",
-                [self._agent, case],
-            )
+            self._change(db, case, status="running", reason=None)
+            self._add_job(db, case, kind, given, _checkpoint(state))
+            return self._accepted(case, step)
+
+        return self._once(asked, accept)
+
+    def _accepted(self, case: str, step: str | None) -> dict[str, Any]:
+        return {"id": case, "status": "running", "step": step, "release": self._release}
+
+    def _add_job(
+        self,
+        db: Connection[DictRow],
+        case: str,
+        kind: LiteralString,
+        given: Any,
+        checkpoint: str | None,
+    ) -> None:
+        db.execute(
+            "INSERT INTO jobs (agent, case_id, release, kind, input, checkpoint, trace)"
+            " VALUES (%s, %s, %s, %s, %s, %s, %s)",
+            [self._agent, case, self._release, kind, Jsonb(given), checkpoint, traceparent()],
+        )
+
+    def _lock(self, db: Connection[DictRow], case: str) -> DictRow:
+        row = db.execute(
+            "SELECT status, step, release, updated_at, cancel_requested FROM cases"
+            " WHERE agent = %s AND id = %s FOR UPDATE",
+            [self._agent, case],
+        ).fetchone()
+        if row is None:
+            raise Refused(404, "there is no such case")
+        return row
+
+    def _change(self, db: Connection[DictRow], case: str, **values: Any) -> None:
+        columns = sql.SQL(", ").join(
+            sql.SQL("{} = %s").format(sql.Identifier(name)) for name in values
+        )
+        db.execute(
+            sql.SQL(
+                "UPDATE cases SET {}, updated_at = clock_timestamp() WHERE agent = %s AND id = %s"
+            ).format(columns),
+            [*values.values(), self._agent, case],
+        )
+
+    def _tell(self, db: Connection[DictRow], case: str) -> None:
+        """Write down that the case has changed, for the router to send to whoever started it.
+
+        No data of the case, only that it is worth a look.
+        """
+        db.execute(
+            "INSERT INTO callback_outbox (agent, client, event)"
+            " SELECT c.agent, c.client, jsonb_build_object("
+            "   'id', gen_random_uuid(), 'type', 'case.' || c.status, 'case', c.id,"
+            "   'status', c.status, 'step', c.step, 'release', c.release, 'at', c.updated_at)"
+            " FROM cases c JOIN callbacks b ON b.agent = c.agent AND b.client = c.client"
+            " WHERE c.agent = %s AND c.id = %s",
+            [self._agent, case],
+        )
 
     def _check_open(self, db: Connection[DictRow], *states: str) -> None:
         # The lock on the row makes closing wait until this case counts as running.
@@ -246,36 +432,63 @@ class Cases:
             [self._agent, release],
         ).fetchall()
 
-    def _run(self, case: str, given: Any) -> dict[str, Any]:
+    def _run(self, job: DictRow) -> str | None:
+        """Take a case as far as it goes. Gives the kind of error if a step fails."""
+        case = job["case_id"]
         try:
-            with span("case", {"agent.case": case, "agent.release": self._release}):
-                self._graph.invoke(given, _config(case))
-        except Exception:
-            # The error may quote personal data, so callers only learn where the case stopped.
+            with request_trace(
+                "case", job["trace"], {"agent.case": case, "agent.release": self._release}
+            ):
+                state = self._graph.get_state(_config(case))
+                given: Any = None
+                if _checkpoint(state) == job["checkpoint"]:
+                    answer = job["kind"] == "answer"
+                    given = Command(resume=job["input"]) if answer else job["input"]
+                elif state.interrupts or not state.next:
+                    # An earlier process got this far. The answer was for an earlier question.
+                    return None
+                if self._is_cancelled(case):
+                    return None
+                for _ in self._graph.stream(
+                    given, _config(case), stream_mode="updates", durability="sync"
+                ):
+                    # The next step has not begun yet.
+                    if self._is_cancelled(case):
+                        break
+        except Exception as error:
+            # The error may quote personal data, so callers only learn what kind it is.
             log.exception("case %s failed", case)
-        self._settle(case)
-        # The case may have been handed over by now. Saying so would make the router repeat a
-        # request that has been carried out.
-        return self.get(case, check_mine=False)
+            return type(error).__name__
+        return None
 
-    def _settle(self, case: str) -> None:
-        """Write down where a case has stopped."""
-        state = self._graph.get_state(_config(case))
-        step: str | None
-        if state.interrupts:
-            status, step = "paused", state.next[0]
-        elif state.next:
-            status, step = "failed", state.next[0]
-        elif state.values:
-            status, step = "finished", None
-        else:
-            status, step = "failed", None
+    def _is_cancelled(self, case: str) -> bool:
         with self._pool.connection() as db:
-            db.execute(
-                "UPDATE cases SET status = %s, step = %s, updated_at = now()"
-                " WHERE agent = %s AND id = %s",
-                [status, step, self._agent, case],
-            )
+            row = db.execute(
+                "SELECT cancel_requested FROM cases WHERE agent = %s AND id = %s",
+                [self._agent, case],
+            ).fetchone()
+        return bool(row and row["cancel_requested"])
+
+    def _settle(self, case: str, reason: str | None = None) -> None:
+        """Write down where a case has stopped, and that its job is done."""
+        state = self._graph.get_state(_config(case))
+        step: str | None = state.next[0] if state.next else None
+        result = None
+        if state.interrupts:
+            status = "paused"
+        elif state.next:
+            status = "failed"
+        elif state.values:
+            status = "finished"
+            result = {name: state.values[name] for name in self._results if name in state.values}
+        else:
+            status = "failed"
+        with self._pool.connection() as db, db.transaction():
+            if self._lock(db, case)["cancel_requested"] and status != "finished":
+                status, step, reason = "cancelled", None, None
+            self._change(db, case, status=status, step=step, reason=reason, result=Jsonb(result))
+            db.execute("DELETE FROM jobs WHERE agent = %s AND case_id = %s", [self._agent, case])
+            self._tell(db, case)
 
     @staticmethod
     def _sees(state: Any, step: str | None) -> bool:
@@ -289,3 +502,8 @@ def _answers(schema: dict[str, Any]) -> list[str]:
 
 def _config(case: str) -> RunnableConfig:
     return {"configurable": {"thread_id": case}}
+
+
+def _checkpoint(state: Any) -> str | None:
+    found: str | None = state.config["configurable"].get("checkpoint_id")
+    return found

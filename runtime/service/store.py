@@ -36,6 +36,69 @@ CREATE TABLE IF NOT EXISTS releases (
 -- One release is the current one.
 CREATE UNIQUE INDEX IF NOT EXISTS current_release ON releases (agent)
     WHERE state IN ('open', 'closed');
+
+-- Added with the production API. Releases from before it leave these columns empty.
+ALTER TABLE cases
+    -- Who started the case.
+    ADD COLUMN IF NOT EXISTS client text,
+    ADD COLUMN IF NOT EXISTS cancel_requested boolean NOT NULL DEFAULT false,
+    -- The kind of error a failed case stopped with.
+    ADD COLUMN IF NOT EXISTS reason text,
+    ADD COLUMN IF NOT EXISTS result jsonb;
+DO $$ BEGIN
+    IF NOT EXISTS (
+        SELECT FROM pg_constraint WHERE conrelid = 'cases'::regclass
+        AND conname = 'cases_status_check' AND pg_get_constraintdef(oid) LIKE '%cancelled%'
+    ) THEN
+        ALTER TABLE cases DROP CONSTRAINT IF EXISTS cases_status_check;
+        ALTER TABLE cases ADD CONSTRAINT cases_status_check
+            CHECK (status IN ('running', 'paused', 'failed', 'finished', 'cancelled'));
+    END IF;
+END $$;
+-- Scopes and rate limit of the release, for the router.
+ALTER TABLE releases ADD COLUMN IF NOT EXISTS api jsonb;
+-- Work that was accepted and is not done yet. A case has one job at most.
+CREATE TABLE IF NOT EXISTS jobs (
+    id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    agent text NOT NULL,
+    case_id text NOT NULL,
+    release text NOT NULL,
+    kind text NOT NULL CHECK (kind IN ('start', 'answer', 'retry')),
+    input jsonb,
+    -- Where the case stood when the job was accepted. Empty for a new case.
+    checkpoint text,
+    trace text,
+    UNIQUE (agent, case_id)
+);
+CREATE TABLE IF NOT EXISTS idempotency_keys (
+    agent text NOT NULL,
+    client text NOT NULL,
+    key text NOT NULL,
+    content text NOT NULL,
+    -- Not jsonb, which would give the fields back in another order.
+    answer json,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (agent, client, key)
+);
+-- Where to tell a client about its cases. Only an administrator can set it.
+CREATE TABLE IF NOT EXISTS callbacks (
+    agent text NOT NULL,
+    client text NOT NULL,
+    url text NOT NULL,
+    secret text NOT NULL,
+    PRIMARY KEY (agent, client)
+);
+CREATE TABLE IF NOT EXISTS callback_outbox (
+    id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    agent text NOT NULL,
+    client text NOT NULL,
+    event jsonb NOT NULL,
+    attempts int NOT NULL DEFAULT 0,
+    -- Empty once nobody tries any more.
+    next_try timestamptz DEFAULT now(),
+    reason text
+);
+CREATE INDEX IF NOT EXISTS due_callbacks ON callback_outbox (agent, next_try);
 """
 
 

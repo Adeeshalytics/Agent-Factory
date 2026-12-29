@@ -1,6 +1,6 @@
 apiVersion: agent/v1
 name: fraud-triage
-version: 1.1.0
+version: 2.0.0
 
 model:
   provider: fake
@@ -32,3 +32,6 @@ guardrails:
   max_steps: 20
   max_tokens: 8000
   redact: [account_number, national_id]
+
+api:
+  rate_limit: 600/minute

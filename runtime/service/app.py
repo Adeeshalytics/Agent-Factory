@@ -1,15 +1,21 @@
-"""The web service around one release of an agent. Callers reach it through the router."""
+"""The web service around one release of an agent.
 
+Only the router may call it. The router has checked who the caller is and what it may do.
+"""
+
+import hashlib
 import hmac
+import json
 from collections.abc import Mapping
+from contextlib import suppress
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException, Request
-from fastapi.responses import JSONResponse
+from fastapi import APIRouter, Depends, FastAPI, Header, Request
 from pydantic import BaseModel, ConfigDict
 
 from runtime.models import redact
-from runtime.service.cases import Cases, Refused
+from runtime.service.cases import Asked, Cases
+from runtime.service.problems import Refused, add_problems
 from runtime.state import Fields, StateError
 from runtime.tools import McpServer, cause
 
@@ -30,15 +36,25 @@ class Opening(BaseModel):
 def admin_only(token: str) -> Any:
     def check(authorization: Annotated[str, Header()] = "") -> None:
         if not hmac.compare_digest(authorization.encode(), f"Bearer {token}".encode()):
-            raise HTTPException(401, "the admin token is missing or wrong")
+            raise Refused(401, "the admin token is missing or wrong")
 
     return Depends(check)
 
 
-def refused(request: Request, error: Exception) -> JSONResponse:
-    assert isinstance(error, Refused)
-    headers = {"Retry-After": "5"} if error.status == 503 else None
-    return JSONResponse({"detail": str(error)}, error.status, headers)
+async def _asked(
+    request: Request,
+    agent_client: Annotated[str, Header()] = "",
+    idempotency_key: Annotated[str | None, Header()] = None,
+) -> Asked:
+    body = await request.body()
+    # The same values in another order or layout are the same request.
+    with suppress(ValueError):
+        body = json.dumps(json.loads(body), sort_keys=True).encode()
+    content = hashlib.sha256(request.url.path.encode() + b"\n" + body).hexdigest()
+    return Asked(agent_client, idempotency_key, content)
+
+
+AskedNow = Annotated[Asked, Depends(_asked)]
 
 
 def create_app(
@@ -50,14 +66,16 @@ def create_app(
     hidden: list[str],
 ) -> FastAPI:
     app = FastAPI(title=lock["spec"]["name"], version=lock["spec"]["version"])
-    app.add_exception_handler(Refused, refused)
+    add_problems(app, "release", trust_traces=True)
+    # A container next to this one could call it past the router.
+    callers = APIRouter(prefix="/v1", dependencies=[admin_only(admin_token)])
 
     @app.get("/health")
     def health() -> dict[str, str]:
         return {"release": lock["hash"]}
 
-    @app.post("/v1/cases", status_code=201)
-    def start(given: dict[str, Any]) -> dict[str, Any]:
+    @callers.post("/cases", status_code=202)
+    def start(given: dict[str, Any], asked: AskedNow) -> dict[str, Any]:
         state = lock["spec"]["state"]
         wanted = sorted(name for name, field in state.items() if field["required"])
         needed = [name for name in wanted if state[name]["default"] is None]
@@ -68,19 +86,25 @@ def create_app(
             values |= fields.check("the request", given, *(given.keys() - set(needed)))
         except StateError as error:
             raise Refused(422, str(error)) from None
-        return cases.start(values, lock["spec"]["start"])
+        return cases.start(values, lock["spec"]["start"], asked)
 
-    @app.get("/v1/cases/{case}")
+    @callers.get("/cases/{case}")
     def get(case: str) -> dict[str, Any]:
         return cases.get(case)
 
-    @app.post("/v1/cases/{case}/decision")
-    def decide(case: str, given: Answer) -> dict[str, Any]:
-        return cases.answer(case, given.answer)
+    @callers.post("/cases/{case}/decision", status_code=202)
+    def decide(case: str, given: Answer, asked: AskedNow) -> dict[str, Any]:
+        return cases.answer(case, given.answer, asked)
 
-    @app.post("/v1/cases/{case}/retry")
-    def retry(case: str) -> dict[str, Any]:
-        return cases.retry(case)
+    @callers.post("/cases/{case}/retry", status_code=202)
+    def retry(case: str, asked: AskedNow) -> dict[str, Any]:
+        return cases.retry(case, asked)
+
+    @callers.post("/cases/{case}/cancel", status_code=202)
+    def cancel(case: str, asked: AskedNow) -> dict[str, Any]:
+        return cases.cancel(case, asked)
+
+    app.include_router(callers)
 
     admin = APIRouter(prefix="/admin", dependencies=[admin_only(admin_token)])
 
@@ -130,3 +154,15 @@ def _tool_problems(servers: Mapping[str, McpServer], lock: dict[str, Any]) -> li
             elif offered[name] != lock["tools"][name]:
                 problems.append(f'tool "{name}" is not the one this release was built for')
     return problems
+
+
+def result_fields(lock: dict[str, Any]) -> list[str]:
+    """What the agent has worked out or done, but not what it has read about somebody."""
+    spec, found = lock["spec"], set[str]()
+    for step in spec["steps"].values():
+        found.update(step.get("output", []))
+        for tool in step.get("use", []):
+            if spec["tools"][tool]["access"] == "write":
+                schema = lock["tools"][tool].get("outputSchema") or {}
+                found.update(schema.get("properties", {}))
+    return sorted(found & spec["state"].keys() - set(spec["guardrails"]["redact"]))

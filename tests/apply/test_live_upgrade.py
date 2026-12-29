@@ -10,6 +10,7 @@ from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
 import httpx
 import psycopg
@@ -17,12 +18,15 @@ import pytest
 from psycopg import sql
 from typer.testing import CliRunner, Result
 
+from forge.apply.signin import ClientSignIn
 from forge.cli import app
+from tests.agents.test_through_the_bank import BANK_URL
 from tests.agents.test_through_the_bank import cases as bank_cases
 from tests.conftest import DATABASE_URL
 from tests.plan.build import AGENT
 
 NAME = "upgrade-test"
+TOKEN_URL = "http://127.0.0.1:58090/realms/agents/protocol/openid-connect/token"
 
 
 def forge(*arguments: object) -> Result:
@@ -37,7 +41,7 @@ class Demo:
         self.spec = folder / "agent.yaml"
         self.plan_file = folder / "plan.json"
         self.url = f"http://127.0.0.1:{port}"
-        self.http = httpx.Client(base_url=self.url, timeout=60)
+        self.bank, self.analyst = Caller(self.url, "bank"), Caller(self.url, "analyst")
 
     def edit(self, old: str, new: str, file: str = "agent.yaml") -> None:
         path = self.spec.parent / file
@@ -57,12 +61,44 @@ class Demo:
         return forge("apply", self.plan_file, *options)
 
     def start(self, _: object = None) -> str:
-        started = self.http.post("/v1/cases", json={"alert_id": self.alert})
-        assert started.json()["status"] == "paused", started.text
-        return str(started.json()["id"])
+        started = self.bank.post("/v1/cases", {"alert_id": self.alert})
+        assert started.status_code == 202, started.text
+        case = str(started.json()["id"])
+        assert self.settled(case)["status"] == "paused"
+        return case
 
     def answer(self, case: str, answer: str) -> Any:
-        return self.http.post(f"/v1/cases/{case}/decision", json={"answer": answer}).json()
+        accepted = self.analyst.post(f"/v1/cases/{case}/decision", {"answer": answer})
+        assert accepted.status_code == 202, accepted.text
+        return self.settled(case)
+
+    def settled(self, case: str) -> Any:
+        """The case once its job is done."""
+        end = time.monotonic() + 60
+        while time.monotonic() < end:
+            found = self.analyst.get(f"/v1/cases/{case}").json()
+            if found["status"] != "running":
+                return found
+            time.sleep(0.1)
+        raise AssertionError(f"case {case} is still running")
+
+
+class Caller:
+    """A client that signs in at the real Keycloak."""
+
+    def __init__(self, url: str, name: str) -> None:
+        self._sign_in = ClientSignIn(TOKEN_URL, name, f"local-{name}")
+        self._http = httpx.Client(base_url=url, timeout=60)
+
+    def _headers(self) -> dict[str, str]:
+        return {"Authorization": f"Bearer {self._sign_in.token()}"}
+
+    def get(self, path: str) -> httpx.Response:
+        return self._http.get(path, headers=self._headers())
+
+    def post(self, path: str, body: Any = None, key: str | None = None) -> httpx.Response:
+        headers = {**self._headers(), "Idempotency-Key": key or uuid4().hex}
+        return self._http.post(path, json=body, headers=headers)
 
 
 def bank_count(demo: Demo) -> int:
@@ -96,7 +132,9 @@ def demo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Demo]:
         db.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(database)))
         demo = Demo(folder, name, port)
         text = re.sub(r"(?m)^version: .*", "version: 1.0.0", demo.spec.read_text())
-        demo.spec.write_text(text.replace("name: fraud-triage", f"name: {name}"))
+        demo.spec.write_text(
+            text.replace("name: fraud-triage", f"name: {name}").replace("600/", "6000/")
+        )
         try:
             yield demo
         finally:
@@ -110,6 +148,39 @@ def demo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Demo]:
             db.execute(drop)
 
 
+def check_the_doors(demo: Demo) -> None:
+    """Sign-in, repeated requests, cancelling and callbacks, with nothing played by the test."""
+    assert httpx.post(f"{demo.url}/v1/cases", json={"alert_id": demo.alert}).status_code == 401
+    refused = demo.analyst.post("/v1/cases", {"alert_id": demo.alert})
+    assert (refused.status_code, refused.json()["code"]) == (403, "scope_missing")
+    assert demo.bank.get("/admin/cases").status_code == 403
+
+    admin = {"Authorization": f"Bearer {ClientSignIn(TOKEN_URL, 'forge', 'local-forge').token()}"}
+    address = {
+        "url": "http://mock-bank:8080/callbacks",
+        "secret": "local-callback-secret-0123456789",
+    }
+    registered = httpx.put(f"{demo.url}/admin/callbacks/bank", json=address, headers=admin)
+    assert registered.status_code == 204, registered.text
+
+    first, again = (demo.bank.post("/v1/cases", {"alert_id": demo.alert}, "k-1") for _ in "ab")
+    assert (first.status_code, first.text) == (202, again.text)
+    case = first.json()["id"]
+    assert demo.settled(case)["status"] == "paused"
+    assert demo.bank.post(f"/v1/cases/{case}/cancel").json()["status"] == "cancelled"
+
+    end = time.monotonic() + 20
+    heard: list[str] = []
+    while len(heard) < 2 and time.monotonic() < end:
+        time.sleep(0.2)
+        events = httpx.get(f"{BANK_URL}/callbacks").json()
+        heard = [event["type"] for event in events if event["case"] == case]
+    assert heard == ["case.paused", "case.cancelled"]
+    forged = {"Agent-Signature": f"t={int(time.time())},v1={'0' * 64}"}
+    body = {"id": "x", "case": case, "type": "case.finished"}
+    assert httpx.post(f"{BANK_URL}/callbacks", json=body, headers=forged).status_code == 401
+
+
 def test_twelve_paused_cases_survive_an_upgrade(demo: Demo) -> None:
     demo.alert = "alert-3"
     # The first release
@@ -117,6 +188,7 @@ def test_twelve_paused_cases_survive_an_upgrade(demo: Demo) -> None:
     assert "is the first release" in demo.plan().stdout
     first = demo.apply()
     assert first.exit_code == 0, first.output
+    check_the_doors(demo)
     with ThreadPoolExecutor(6) as many:
         waiting = list(many.map(demo.start, range(12)))
     opened_before = bank_count(demo)
@@ -161,7 +233,7 @@ def test_twelve_paused_cases_survive_an_upgrade(demo: Demo) -> None:
     assert done.exit_code == 0, done.output
 
     late = demo.start()
-    assert demo.http.get(f"/v1/cases/{late}").json()["step"] == "human_review"
+    assert demo.analyst.get(f"/v1/cases/{late}").json()["step"] == "human_review"
     answers = ["escalate"] * 7 + ["clear"] * 4
     with ThreadPoolExecutor(6) as many:
         finished = list(many.map(demo.answer, waiting[1:], answers))
@@ -216,7 +288,7 @@ def test_a_change_that_cannot_be_declared_runs_beside_the_old_release(demo: Demo
     assert switched.exit_code == 0, switched.output
     late.append(demo.start())
 
-    started_by = {case: demo.http.get(f"/v1/cases/{case}").json()["release"] for case in late}
+    started_by = {case: demo.analyst.get(f"/v1/cases/{case}").json()["release"] for case in late}
     assert set(started_by.values()) == {"1.0.0", "2.0.0"}
     assert "1.0.0     draining" in forge("status", demo.url).stdout
     everything = [*waiting, *late]
@@ -239,4 +311,4 @@ def test_a_change_that_cannot_be_declared_runs_beside_the_old_release(demo: Demo
         time.sleep(0.5)
     assert docker(*old) == ""
     assert "1.0.0" not in forge("status", demo.url).stdout
-    assert demo.http.get(f"/v1/cases/{waiting[0]}").json()["status"] == "finished"
+    assert demo.analyst.get(f"/v1/cases/{waiting[0]}").json()["status"] == "finished"
