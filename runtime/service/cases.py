@@ -7,6 +7,8 @@ A request only saves a job. Workers do the jobs, and a case counts as running un
 """
 
 import logging
+import os
+import socket
 import threading
 import time
 from collections.abc import Callable, Collection
@@ -21,6 +23,7 @@ from psycopg import Connection, sql
 from psycopg.rows import DictRow
 from psycopg.types.json import Json, Jsonb
 
+from runtime.service.leases import Lease, LeaseLost, holding
 from runtime.service.problems import Refused
 from runtime.service.store import Pool, create_tables
 from runtime.tracing import request_trace, traceparent
@@ -31,6 +34,11 @@ log = logging.getLogger(__name__)
 
 # HTTP 421: nothing has happened here, and the router should look again for the right release.
 ELSEWHERE = 421
+
+# How long a job of a dead worker waits for another one, in seconds.
+LEASE = 30.0
+# A job that brings down every worker must not go round for ever.
+MAX_ATTEMPTS = 10
 
 
 @dataclass(frozen=True)
@@ -54,6 +62,7 @@ class Cases:
         version: str,
         api: dict[str, Any] | None = None,
         results: Collection[str] = (),
+        lease: float = LEASE,
     ) -> None:
         self._pool = pool
         self._graph = graph
@@ -62,16 +71,14 @@ class Cases:
         self._api = api
         # The fields a caller sees once a case is finished.
         self._results = results
+        self._lease = lease
+        self._owner = f"{socket.gethostname()}:{os.getpid()}"
         # Jobs that a thread of this process is working on.
-        self._busy: set[int] = set()
-        self._claiming = threading.Lock()
+        self._busy: set[Lease] = set()
         self._waiting = threading.Semaphore(0)
 
     def prepare(self) -> None:
-        """Register the release, and settle cases that count as running but have no job.
-
-        The jobs that the last process left behind are still there, and the workers go on with them.
-        """
+        """Register the release, and settle cases that count as running but have no job."""
         create_tables(self._pool)
         with self._pool.connection() as db:
             db.execute(
@@ -169,23 +176,34 @@ class Cases:
     # What the workers do
 
     def work(self) -> bool:
-        """Do the oldest job that nobody works on yet. False if there is none.
+        """Do the oldest job that nobody holds. False if there is none.
 
-        Only one process serves a release, so it is enough to keep track in memory.
+        If this fails unexpectedly, the job is free again once its lease runs out.
         """
-        with self._claiming, self._pool.connection() as db:
+        with self._pool.connection() as db:
             job = db.execute(
-                "SELECT id, case_id, input, kind, checkpoint, trace FROM jobs"
-                " WHERE agent = %s AND release = %s AND NOT id = ANY(%s) ORDER BY id LIMIT 1",
-                [self._agent, self._release, list(self._busy)],
+                "UPDATE jobs SET attempts = attempts + 1, owner = %s,"
+                " lease_until = clock_timestamp() + make_interval(secs => %s)"
+                " WHERE id = (SELECT id FROM jobs WHERE agent = %s AND release = %s"
+                "   AND (lease_until IS NULL OR lease_until < clock_timestamp())"
+                "   ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED)"
+                " RETURNING id, case_id, input, kind, checkpoint, trace, attempts",
+                [self._owner, self._lease, self._agent, self._release],
             ).fetchone()
-            if job is None:
-                return False
-            self._busy.add(job["id"])
+        if job is None:
+            return False
+        case, lease = job["case_id"], Lease(job["id"], job["attempts"])
+        if lease.attempt > 1:
+            log.warning("case %s was left behind: attempt %d", case, lease.attempt)
+        self._busy.add(lease)
         try:
-            self._settle(job["case_id"], self._run(job))
+            with holding(lease):
+                is_hopeless = lease.attempt > MAX_ATTEMPTS
+                self._settle(case, "WorkerLost" if is_hopeless else self._run(job), lease)
+        except LeaseLost:
+            log.warning("case %s went on without this worker, which was too slow", case)
         finally:
-            self._busy.discard(job["id"])
+            self._busy.discard(lease)
         return True
 
     def work_until(self, stopping: threading.Event) -> None:
@@ -197,6 +215,24 @@ class Cases:
                 log.exception("a job could not be done, and will be tried again")
             # A new job wakes a worker at once.
             self._waiting.acquire(timeout=1)
+
+    def renew(self) -> None:
+        """Keep the jobs that this process is working on."""
+        if held := list(self._busy):
+            with self._pool.connection() as db:
+                db.execute(
+                    "UPDATE jobs SET lease_until = clock_timestamp() + make_interval(secs => %s)"
+                    " FROM unnest(%s::bigint[], %s::int[]) AS held (job, attempt)"
+                    " WHERE id = held.job AND attempts = held.attempt",
+                    [self._lease, [each.job for each in held], [each.attempt for each in held]],
+                )
+
+    def renew_until(self, stopping: threading.Event) -> None:
+        while not stopping.wait(self._lease / 3):
+            try:
+                self.renew()
+            except Exception:
+                log.exception("the leases could not be renewed")
 
     # What an upgrade needs
 
@@ -444,7 +480,7 @@ class Cases:
                 if _checkpoint(state) == job["checkpoint"]:
                     answer = job["kind"] == "answer"
                     given = Command(resume=job["input"]) if answer else job["input"]
-                elif state.interrupts or not state.next:
+                elif state.interrupts or not _next(state):
                     # An earlier process got this far. The answer was for an earlier question.
                     return None
                 if self._is_cancelled(case):
@@ -455,6 +491,8 @@ class Cases:
                     # The next step has not begun yet.
                     if self._is_cancelled(case):
                         break
+        except LeaseLost:
+            raise
         except Exception as error:
             # The error may quote personal data, so callers only learn what kind it is.
             log.exception("case %s failed", case)
@@ -469,14 +507,15 @@ class Cases:
             ).fetchone()
         return bool(row and row["cancel_requested"])
 
-    def _settle(self, case: str, reason: str | None = None) -> None:
+    def _settle(self, case: str, reason: str | None = None, lease: Lease | None = None) -> None:
         """Write down where a case has stopped, and that its job is done."""
         state = self._graph.get_state(_config(case))
-        step: str | None = state.next[0] if state.next else None
+        ahead = _next(state)
+        step = ahead[0] if ahead else None
         result = None
         if state.interrupts:
             status = "paused"
-        elif state.next:
+        elif ahead:
             status = "failed"
         elif state.values:
             status = "finished"
@@ -484,7 +523,12 @@ class Cases:
         else:
             status = "failed"
         with self._pool.connection() as db, db.transaction():
-            if self._lock(db, case)["cancel_requested"] and status != "finished":
+            if lease is not None:
+                lease.check(db.cursor())
+            row = self._lock(db, case)
+            if row["status"] != "running":
+                return  # Two processes started together, and the other one has seen to it.
+            if row["cancel_requested"] and status != "finished":
                 status, step, reason = "cancelled", None, None
             self._change(db, case, status=status, step=step, reason=reason, result=Jsonb(result))
             db.execute("DELETE FROM jobs WHERE agent = %s AND case_id = %s", [self._agent, case])
@@ -492,7 +536,16 @@ class Cases:
 
     @staticmethod
     def _sees(state: Any, step: str | None) -> bool:
-        return step in state.next
+        return step in _next(state)
+
+
+def _next(state: Any) -> list[str]:
+    """The steps a case goes on with. Empty only if it is over.
+
+    LangGraph saves the result of a step before the checkpoint that follows. In between, its own
+    "next" is empty as well, although nothing after that step has happened.
+    """
+    return list(state.next) or [task.name for task in state.tasks]
 
 
 def _answers(schema: dict[str, Any]) -> list[str]:

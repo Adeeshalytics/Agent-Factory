@@ -3,7 +3,13 @@
 Releases of different ages use them at the same time, so a later version may only add to them.
 """
 
+import hashlib
+import time
+from typing import LiteralString
+
+from langgraph.checkpoint.postgres import PostgresSaver
 from psycopg import Connection
+from psycopg.errors import DeadlockDetected
 from psycopg.rows import DictRow, dict_row
 from psycopg_pool import ConnectionPool
 
@@ -70,6 +76,13 @@ CREATE TABLE IF NOT EXISTS jobs (
     trace text,
     UNIQUE (agent, case_id)
 );
+-- Added with crash recovery.
+ALTER TABLE jobs
+    -- The worker that has the job, for people who look at the table.
+    ADD COLUMN IF NOT EXISTS owner text,
+    -- After this moment, another worker may take the job. Empty if nobody has had it.
+    ADD COLUMN IF NOT EXISTS lease_until timestamptz,
+    ADD COLUMN IF NOT EXISTS attempts int NOT NULL DEFAULT 0;
 CREATE TABLE IF NOT EXISTS idempotency_keys (
     agent text NOT NULL,
     client text NOT NULL,
@@ -116,7 +129,44 @@ def open_pool(url: str) -> Pool:
 
 
 def create_tables(pool: Pool) -> None:
-    with pool.connection() as db, db.transaction():
-        # Two processes that start together must not create the tables at the same time.
-        db.execute("SELECT pg_advisory_xact_lock(hashtext('agent-tables'))")
-        db.execute(TABLES, prepare=False)
+    """Bring the tables up to date, unless this version of them was here before.
+
+    Changing a table waits for everybody who uses it, and a worker that starts again after a crash
+    must not hold up the others.
+    """
+    version = hashlib.sha256(TABLES.encode()).hexdigest()
+    for attempt in range(5):
+        try:
+            with pool.connection() as db, db.transaction():
+                # Two processes that start together must not create the tables at the same time.
+                db.execute("SELECT pg_advisory_xact_lock(hashtext('agent-tables'))")
+                db.execute("CREATE TABLE IF NOT EXISTS table_versions (version text PRIMARY KEY)")
+                is_new = db.execute(
+                    "INSERT INTO table_versions VALUES (%s) ON CONFLICT DO NOTHING RETURNING *",
+                    [version],
+                ).fetchone()
+                if is_new:
+                    db.execute(TABLES, prepare=False)
+            return
+        except DeadlockDetected:
+            # A release that is at work needed the same tables in another order.
+            if attempt == 4:
+                raise
+
+
+def create_checkpoint_tables(pool: Pool, saver: PostgresSaver) -> None:
+    """LangGraph's own set-up fails if two processes run it at the same time."""
+    lock: LiteralString = "(hashtext('agent-checkpoint-tables'))"
+    with pool.connection() as db:
+        # Asking again and again, because its set-up also waits for everybody who waits in a query.
+        while not _is_true(db, "SELECT pg_try_advisory_lock" + lock + " AS yes"):
+            time.sleep(0.2)
+        try:
+            saver.setup()
+        finally:
+            db.execute("SELECT pg_advisory_unlock" + lock)
+
+
+def _is_true(db: Connection[DictRow], question: LiteralString) -> bool:
+    row = db.execute(question).fetchone()
+    return bool(row and row["yes"])

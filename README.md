@@ -17,6 +17,8 @@ Early. What exists today:
   [fixed rules](docs/upgrade-rules.md). The tests compare its predictions with cases that were really paused.
 - A web service around each release, and an upgrade command that counts the waiting cases, tests the new release next
   to the old one and only then switches. One test upgrades an agent in Docker while 12 cases wait.
+- [Crash recovery](docs/api.md#when-a-worker-dies). In the tests, a worker is killed at every point where it changes
+  something, and 100 cases with random kills end in exactly 100 bank cases.
 - A router that sends each case to the release recorded on it. A change that would lose paused cases can run side by
   side with the old release, which finishes its own cases and shuts down.
 - An [API](docs/api.md) with OAuth2 sign-in, background jobs, idempotency keys, rate limits and signed callbacks.
@@ -27,10 +29,9 @@ Early. What exists today:
 - A hand-written agent and a test suite that upgrades it while cases are paused. The
   [measured results](docs/langgraph-resume-behaviour.md) show which changes strand a case.
 
-The demo uses a stand-in for the language model that follows a few phrases of the prompt. It shows that the check works,
-not that the prompt is good, and no real model has been measured yet. Each release runs as a single process: after a crash, its
-jobs go on when it is started again. The generator refuses `context` and `agent` steps for now, and the limits under
-`guardrails` are not enforced; `redact` is.
+The demo uses a stand-in for the language model that follows a few phrases of the prompt. It shows that the check
+works, not that the prompt is good, and no real model has been measured yet. The generator refuses `context` and
+`agent` steps for now, and the limits under `guardrails` are not enforced; `redact` is.
 
 ## Check a spec
 

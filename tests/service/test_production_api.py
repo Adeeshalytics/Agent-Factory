@@ -16,7 +16,7 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from runtime.service.limits import RedisLimiter
 from runtime.service.problems import Refused
 from runtime.service.store import Pool
-from tests.service.test_service import Running, agent, pool
+from tests.service.test_service import Running, agent, expire, pool
 from tests.service.test_side_by_side import World, world
 
 __all__ = ["agent", "pool", "world"]
@@ -78,6 +78,9 @@ def test_a_job_that_was_done_but_not_written_down_is_not_done_twice(
     assert world.get(case)["status"] == "running"
 
     after = world.add("1.0.0")
+    after.work()
+    assert world.get(case)["status"] == "running"  # The old process might still be alive.
+    expire(world.pool, world.agent)
     after.work()
 
     assert world.get(case)["status"] == "finished"
@@ -514,6 +517,7 @@ def test_the_event_is_saved_with_the_change_or_not_at_all(
     assert world.get(accepted.json()["id"])["status"] == "running"
     assert count(world, "callback_outbox") == 0
 
+    expire(world.pool, world.agent)
     release.work()
     assert world.get(accepted.json()["id"])["status"] == "paused"
     assert count(world, "callback_outbox") == 1

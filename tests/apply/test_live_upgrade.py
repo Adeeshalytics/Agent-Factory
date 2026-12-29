@@ -74,7 +74,8 @@ class Demo:
 
     def settled(self, case: str) -> Any:
         """The case once its job is done."""
-        end = time.monotonic() + 60
+        # Long enough for the lease of a dead worker to run out.
+        end = time.monotonic() + 90
         while time.monotonic() < end:
             found = self.analyst.get(f"/v1/cases/{case}").json()
             if found["status"] != "running":
@@ -94,11 +95,20 @@ class Caller:
         return {"Authorization": f"Bearer {self._sign_in.token()}"}
 
     def get(self, path: str) -> httpx.Response:
-        return self._http.get(path, headers=self._headers())
+        while True:
+            answer = self._http.get(path, headers=self._headers())
+            if answer.status_code != 502:
+                return answer
+            time.sleep(0.2)
 
     def post(self, path: str, body: Any = None, key: str | None = None) -> httpx.Response:
         headers = {**self._headers(), "Idempotency-Key": key or uuid4().hex}
-        return self._http.post(path, json=body, headers=headers)
+        while True:
+            answer = self._http.post(path, json=body, headers=headers)
+            # The container died with the request. With the same key, asking again is safe.
+            if answer.status_code != 502:
+                return answer
+            time.sleep(0.2)
 
 
 def bank_count(demo: Demo) -> int:
@@ -235,8 +245,14 @@ def test_twelve_paused_cases_survive_an_upgrade(demo: Demo) -> None:
     late = demo.start()
     assert demo.analyst.get(f"/v1/cases/{late}").json()["step"] == "human_review"
     answers = ["escalate"] * 7 + ["clear"] * 4
+    named = (f"--filter=label=agent.name={demo.name}", "--filter=label=agent.version=2.0.1")
+    workers = docker("ps", "-q", *named).split()
+    assert len(workers) == 2
     with ThreadPoolExecutor(6) as many:
-        finished = list(many.map(demo.answer, waiting[1:], answers))
+        going_on = many.map(demo.answer, waiting[1:], answers)
+        docker("kill", workers[0])
+        finished = list(going_on)
+    assert docker("ps", "-q", *named).split() == workers[1:]
     assert {(case["status"], case["release"]) for case in finished} == {("finished", "2.0.1")}
     assert bank_count(demo) == opened_before + 8
 

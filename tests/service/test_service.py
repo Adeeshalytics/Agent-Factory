@@ -21,6 +21,7 @@ from forge.lock.release import read_lock
 from runtime.models import FakeModel
 from runtime.service.app import create_app, result_fields
 from runtime.service.cases import Cases
+from runtime.service.leases import LeasedSaver
 from runtime.service.problems import Refused
 from runtime.service.store import Pool
 from tests.agents.releases import BankTools, fixed_rules
@@ -57,6 +58,12 @@ class Bank(BankTools):
         return super().open_case(alert_id=alert_id, risk=risk, idempotency_key=idempotency_key)
 
 
+def expire(pool: Pool, agent: str) -> None:
+    """The time passes that a worker has to renew its leases."""
+    with pool.connection() as db:
+        db.execute("UPDATE jobs SET lease_until = now() - interval '1s' WHERE agent = %s", [agent])
+
+
 class Running:
     """One release of an agent that no other test uses."""
 
@@ -73,7 +80,7 @@ class Running:
             "hash": "sha256:1",
             **read_lock(AGENT / "releases" / "1.0.0.lock").model_dump(mode="json"),
         }
-        self.graph = build(self.bank, fixed_rules, PostgresSaver(pool))
+        self.graph = build(self.bank, fixed_rules, LeasedSaver(pool))
         results = result_fields(self.lock)
         self.cases = Cases(pool, self.graph, agent, version, None, results)
         self.cases.prepare()
