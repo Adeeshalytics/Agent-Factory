@@ -19,6 +19,16 @@ A `POST` on a case is answered with 202 as soon as its job is saved. The case is
 - **Result:** what the model, your code, people and write tools produced. What read tools returned is left out.
 - **Cancel:** a waiting case stops at once. A running one finishes its current step first, so a write is never cut off.
 
+## When a worker dies
+
+Each release runs in two containers (`AGENT_REPLICAS`). A worker holds a job for 30 seconds and keeps renewing that. If
+it dies, another one takes the case on from its last checkpoint.
+
+- **A write tool can be called twice** with the same `idempotency_key`, and has to recognise it. The bank does.
+- **A worker that was only slow** loses its job as well. It can no longer save anything, so it cannot set the case back.
+- **A job that is taken over 10 times** is given up. The case fails with the reason `WorkerLost`, as a dead letter.
+- **A 502** means that nobody knows whether the request arrived. Send it again with the same key.
+
 ## Sign-in
 
 Any OAuth2 server that signs access tokens with RS256 will do. The scopes to start and approve are set under `api` in

@@ -1,4 +1,4 @@
-# One release of the agent. forge apply sets every AGENT_ variable without a default, and starts each release as a
+# One release of the agent, in two containers. forge apply sets every AGENT_ variable without a default, and starts each release as a
 # project of its own, so that two can run side by side. Only the router can reach them.
 name: ${AGENT_PROJECT:?set by forge apply}-${AGENT_SLOT:?set by forge apply}
 
@@ -17,6 +17,10 @@ services:
     networks:
       default:
         aliases: ["${AGENT_PROJECT}-${AGENT_SLOT}"]
+    # If one dies, the other goes on with its cases until it is back.
+    deploy:
+      replicas: ${AGENT_REPLICAS:-2}
+    restart: on-failure
     stop_grace_period: 60s
     healthcheck:
       test: [CMD, .venv/bin/python, -c, "import urllib.request as r; r.urlopen('http://127.0.0.1:8000/health', timeout=2)"]

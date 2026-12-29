@@ -179,8 +179,8 @@ def test_a_handed_over_case_is_not_run_twice(world: World, monkeypatch: Any) -> 
     old, new = world.up["1.0.0"], world.add("1.0.1")
     settle = old.cases._settle
 
-    def settle_and_switch(case: str, reason: str | None) -> None:
-        settle(case, reason)
+    def settle_and_switch(*job: Any) -> None:
+        settle(*job)
         old.cases.close()
         new.cases.open(after="1.0.0", take_cases=True)
 

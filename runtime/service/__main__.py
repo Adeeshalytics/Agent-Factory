@@ -12,12 +12,12 @@ from typing import Any
 
 import uvicorn
 from fastapi import FastAPI
-from langgraph.checkpoint.postgres import PostgresSaver
 
 from runtime.models import FakeModel, Model, ModelSettings
 from runtime.service.app import create_app, result_fields
 from runtime.service.cases import Cases
-from runtime.service.store import open_pool
+from runtime.service.leases import LeasedSaver
+from runtime.service.store import create_checkpoint_tables, open_pool
 from runtime.tools import McpServer
 from runtime.tracing import send_traces
 
@@ -25,8 +25,8 @@ from runtime.tracing import send_traces
 def build(package: str, lock: dict[str, Any], environment: dict[str, str]) -> tuple[FastAPI, Cases]:
     part = {name: importlib.import_module(f"{package}.{name}") for name in _PARTS}
     pool = open_pool(environment["DATABASE_URL"])
-    saver = PostgresSaver(pool)
-    saver.setup()
+    saver = LeasedSaver(pool)
+    create_checkpoint_tables(pool, saver)
     addresses = json.loads(environment.get("TOOL_SERVERS", "{}"))
     servers = {name: McpServer(url) for name, url in addresses.items()}
     model = _model(package, part["settings"].MODEL, environment)
@@ -82,8 +82,11 @@ if __name__ == "__main__":
     ]
     for worker in workers:
         worker.start()
+    # Until the very end, because the last jobs still need their leases.
+    renewing = threading.Thread(target=cases.renew_until, args=[threading.Event()], daemon=True)
+    renewing.start()
     server.run()
-    # A job that is cut off here is done again after the next start.
+    # A job that is cut off here is taken over once its lease has run out.
     stopping.set()
     end = time.monotonic() + 40
     for worker in workers:

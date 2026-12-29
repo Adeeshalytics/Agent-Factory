@@ -62,7 +62,7 @@ class Compose:
 
     def started(self) -> list[str]:
         """The versions that have a container, running or not."""
-        return sorted(self._containers("label=agent.version"))
+        return sorted(set(self._containers("label=agent.version")))
 
     def _containers(self, condition: str) -> list[str]:
         found = _docker(
