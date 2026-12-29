@@ -129,7 +129,7 @@ def test_100_cases_with_random_kills_have_100_outcomes(pool: Pool, crew: Crew) -
     random.seed(9)
     answered: set[str] = set()
     began = time.monotonic()
-    next_kill, end = time.monotonic(), time.monotonic() + 150
+    next_kill, end = 0, time.monotonic() + 150
     while True:
         with pool.connection() as db:
             states = db.execute("SELECT id, status FROM cases WHERE agent = %s", [agent]).fetchall()
@@ -147,17 +147,18 @@ def test_100_cases_with_random_kills_have_100_outcomes(pool: Pool, crew: Crew) -
         assert time.monotonic() < end, Counter(case["status"] for case in states)
         # Only a worker that is in the middle of something is worth killing.
         at_work = {crew.index(int(job["owner"].split(":")[1])) for job in busy} - {None}
-        if at_work and time.monotonic() > next_kill:
+        # By progress and not by time, so that a fast computer sees as many kills as a slow one.
+        progress = sum({"paused": 1, "finished": 2}.get(case["status"], 0) for case in states)
+        if at_work and progress >= next_kill:
             victim = random.choice(sorted(index for index in at_work if index is not None))
             crew.kill(victim)
-            # A new worker takes seconds to start, and has to get something done.
-            next_kill = time.monotonic() + random.uniform(1.5, 3.5)
+            next_kill = progress + 10
         time.sleep(0.05)
 
     said = crew.close()
     taken_over = said.count("was left behind")
     print(f"{crew.kills} kills, {taken_over} jobs taken over, {time.monotonic() - began:.0f} s")
-    assert crew.kills >= 5
+    assert crew.kills >= 10
     assert taken_over >= 10
     opened = references()[len(before) :]
     assert len(opened) == len(set(opened)) == CASES
