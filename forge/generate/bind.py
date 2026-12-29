@@ -1,13 +1,23 @@
 """Works out where every tool input comes from, or why the agent cannot work.
 
-A tool input takes the state field of the same name, and a tool result fills it.
+A tool input takes the state field of the same name, and a tool result fills it. Another agent is
+called in the same way, except that it may not answer.
 """
 
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 
-from forge.generate.contracts import KEY, Contract, Kind, kind_of_field
-from forge.spec.models import END, ApprovalStep, CodeStep, LlmStep, Step, ToolsStep, targets
+from forge.generate.contracts import KEY, Contract, Kind, ask, called, kind_of_field
+from forge.spec.models import (
+    END,
+    AgentStep,
+    ApprovalStep,
+    CodeStep,
+    LlmStep,
+    Step,
+    ToolsStep,
+    targets,
+)
 from forge.spec.normal import NormalSpec
 
 
@@ -27,6 +37,8 @@ class Call:
     key: bool
     outputs: list[str]
     maybe: list[str]
+    # What another agent has to give for its answer to count.
+    promised: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -34,6 +46,10 @@ class Bound:
     calls: dict[str, list[Call]] = field(default_factory=dict)
     # What each approval shows the analyst. Missing if no write waits for it.
     shown: dict[str, list[Input]] = field(default_factory=dict)
+    # The other agents each approval depends on, and the fields that are empty without an answer.
+    missing: dict[str, dict[str, list[str]]] = field(default_factory=dict)
+    # Fields that have a value however a case ends.
+    at_end: set[str] = field(default_factory=set)
     problems: list[str] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
 
@@ -48,19 +64,28 @@ def in_order(spec: NormalSpec) -> list[Step]:
 
 def bind(spec: NormalSpec, contracts: dict[str, Contract]) -> Bound:
     bound = Bound()
-    bound.problems += _contract_problems(spec, contracts)
+    bound.problems += [*_agent_problems(spec, contracts), *_contract_problems(spec, contracts)]
     if bound.problems:
         return bound
 
     ready = always_set(spec, contracts)
+    ends = [
+        _after_step(step, ready, spec, contracts) for step in in_order(spec) if END in _after(step)
+    ]
+    bound.at_end = set.intersection(*ends)
     for step in in_order(spec):
-        if isinstance(step, ToolsStep):
+        if isinstance(step, ToolsStep | AgentStep):
             bound.calls[step.id] = list(_calls(step, spec, contracts, ready[step.id], bound))
     for step in in_order(spec):
         if isinstance(step, ApprovalStep):
             tools = [n for n, tool in sorted(spec.tools.items()) if tool.approval == step.id]
+            asked = _asked_before(step, spec, contracts)
+            if asked:
+                bound.missing[step.id] = asked
             if tools:
                 names = {n for tool in tools for n in bindable(contracts[tool], spec)}
+                names |= {n for card in asked for n in contracts[ask(card)].outputs}
+                names &= spec.state.keys()
                 bound.shown[step.id] = [
                     Input(n, n in ready[step.id]) for n in sorted(names - set(step.output))
                 ]
@@ -69,15 +94,54 @@ def bind(spec: NormalSpec, contracts: dict[str, Contract]) -> Bound:
     return bound
 
 
+def _asked_before(
+    gate: ApprovalStep, spec: NormalSpec, contracts: dict[str, Contract]
+) -> dict[str, list[str]]:
+    """The other agents that a case may have asked by the time it waits here."""
+    return {
+        step.card: sorted(contracts[ask(step.card)].promised & spec.state.keys())
+        for step in in_order(spec)
+        if isinstance(step, AgentStep) and gate.id in reachable(step.id, spec)
+    }
+
+
+def _agent_problems(spec: NormalSpec, contracts: dict[str, Contract]) -> Iterator[str]:
+    steps = [step for step in in_order(spec) if isinstance(step, AgentStep)]
+    for step in steps:
+        name = ask(step.card)
+        if step.card == spec.name:
+            yield f'"{step.id}" asks the agent itself, which would never end'
+        if name in spec.tools:
+            yield f'the tool "{name}" has the name of the call to "{step.card}": rename it'
+        if step.card in {tool.server for tool in spec.tools.values()}:
+            yield f'"{step.card}" is both a tool server and another agent: rename one'
+        if len({other.card for other in steps if ask(other.card) == name}) > 1:
+            yield f'two other agents would both be called with "{name}"'
+        if not contracts[name].promised & spec.state.keys():
+            yield (
+                f'no state field keeps a result that "{step.card}" always gives, so nobody could '
+                "tell whether it answered"
+            )
+        for kept in sorted(contracts[name].outputs.keys() & spec.state.keys()):
+            if spec.state[kept].required or spec.state[kept].default is not None:
+                yield (
+                    f'"{kept}" is filled by "{step.card}", so it cannot be required or have a '
+                    "default: that would look like an answer if there is none"
+                )
+    if steps and "missing" in spec.state:
+        yield 'rename the state field "missing": an approval says there which agents did not answer'
+
+
 def _contract_problems(spec: NormalSpec, contracts: dict[str, Contract]) -> Iterator[str]:
     kinds = {name: kind_of_field(f) for name, f in spec.state.items()}
     for name, contract in sorted(contracts.items()):
-        writes = spec.tools[name].access == "write"
+        is_tool = name in spec.tools
+        writes = is_tool and spec.tools[name].access == "write"
         if writes and KEY not in contract.inputs:
             yield (
                 f'write tool "{name}" takes no "{KEY}", so a retry after a crash could write twice'
             )
-        if not writes and KEY in contract.inputs:
+        if is_tool and not writes and KEY in contract.inputs:
             yield (
                 f'"{name}" takes an "{KEY}", which only a write needs: '
                 "give it access: write and an approval"
@@ -103,11 +167,15 @@ def _may_be(result: Kind, wanted: Kind) -> bool:
 
 
 def _calls(
-    step: ToolsStep, spec: NormalSpec, contracts: dict[str, Contract], ready: set[str], bound: Bound
+    step: ToolsStep | AgentStep,
+    spec: NormalSpec,
+    contracts: dict[str, Contract],
+    ready: set[str],
+    bound: Bound,
 ) -> Iterator[Call]:
     ready = set(ready)
     touched: set[str] = set()
-    for name in step.use:
+    for name in called(step):
         contract = contracts[name]
         inputs = []
         for given in bindable(contract, spec):
@@ -125,7 +193,8 @@ def _calls(
             inputs,
             KEY in contract.inputs,
             sorted(saved & contract.certain),
-            sorted(saved - contract.certain),
+            sorted(saved - contract.certain - contract.promised),
+            sorted(saved & contract.promised),
         )
         ready = ready_after(ready, contract, spec)
         touched |= saved
@@ -143,8 +212,8 @@ def ready_after(ready: set[str], contract: Contract, spec: NormalSpec) -> set[st
 
 
 def _writes(step: Step, contracts: dict[str, Contract]) -> set[str]:
-    if isinstance(step, ToolsStep):
-        return {name for tool in step.use for name in contracts[tool].outputs}
+    if isinstance(step, ToolsStep | AgentStep):
+        return {name for call in called(step) for name in contracts[call].outputs}
     return set(step.output) if isinstance(step, LlmStep | CodeStep | ApprovalStep) else set()
 
 
@@ -166,17 +235,23 @@ def always_set(
     while changed:
         changed = False
         for step in spec.steps.values():
-            if isinstance(step, ToolsStep):
-                leaves_with = ready[step.id]
-                for tool in step.use:
-                    leaves_with = ready_after(leaves_with, contracts[tool], spec)
-            else:
-                leaves_with = ready[step.id] | _writes(step, contracts)
+            leaves_with = _after_step(step, ready, spec, contracts)
             for after in _after(step):
                 if after != END and not ready[after] <= leaves_with:
                     ready[after] &= leaves_with
                     changed = True
     return ready
+
+
+def _after_step(
+    step: Step, ready: dict[str, set[str]], spec: NormalSpec, contracts: dict[str, Contract]
+) -> set[str]:
+    if not called(step):
+        return ready[step.id] | _writes(step, contracts)
+    leaves_with = ready[step.id]
+    for call in called(step):
+        leaves_with = ready_after(leaves_with, contracts[call], spec)
+    return leaves_with
 
 
 def _changes_after(
@@ -191,7 +266,7 @@ def _changes_after(
             changed = {
                 n for t in step.use[: step.use.index(tool)] for n in contracts[t].outputs
             } & sent
-        elif any(tool in _used(spec.steps[n]) for n in reachable(name, spec, stop=gate.id)):
+        elif any(tool in called(spec.steps[n]) for n in reachable(name, spec, stop=gate.id)):
             changed = _writes(step, contracts) & sent
         else:
             continue
@@ -200,10 +275,6 @@ def _changes_after(
                 f'"{name}" can change "{each}" after "{gate.id}", so "{tool}" may send '
                 "something the analyst did not see"
             )
-
-
-def _used(step: Step) -> list[str]:
-    return step.use if isinstance(step, ToolsStep) else []
 
 
 def reachable(start: str, spec: NormalSpec, stop: str | None = None) -> list[str]:

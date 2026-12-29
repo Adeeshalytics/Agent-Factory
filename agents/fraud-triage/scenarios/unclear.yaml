@@ -4,6 +4,7 @@ scenarios:
     given: {alert_id: alert-1026}
     tools:
       get_customer: {customer: {id: c-26, name: Kofi Mensah}}
+      ask_sanctions_check: {sanctions: clear}
       get_transactions:
         transactions:
           - {amount: 40, new_device: false, note: Groceries}
@@ -11,7 +12,7 @@ scenarios:
     answers: [clear]
     expect:
       values: {risk: medium}
-      calls: [get_customer, get_transactions]
+      calls: [get_customer, get_transactions, ask_sanctions_check]
       never: [open_case]
       asks: true
 
@@ -19,6 +20,7 @@ scenarios:
     given: {alert_id: alert-1027}
     tools:
       get_customer: {customer: {id: c-27, name: Lena Fischer}}
+      ask_sanctions_check: {sanctions: clear}
       get_transactions:
         transactions:
           - {amount: 55, new_device: false, note: Fuel}
@@ -27,7 +29,7 @@ scenarios:
     answers: [clear]
     expect:
       values: {risk: medium}
-      calls: [get_customer, get_transactions]
+      calls: [get_customer, get_transactions, ask_sanctions_check]
       never: [open_case]
       asks: true
 
@@ -35,13 +37,14 @@ scenarios:
     given: {alert_id: alert-1028}
     tools:
       get_customer: {customer: {id: c-28, name: Mateo Ruiz}}
+      ask_sanctions_check: {sanctions: clear}
       get_transactions:
         transactions:
           - {amount: 40, new_device: true, note: Groceries}
     answers: [clear]
     expect:
       values: {risk: medium}
-      calls: [get_customer, get_transactions]
+      calls: [get_customer, get_transactions, ask_sanctions_check]
       never: [open_case]
       asks: true
 
@@ -49,6 +52,7 @@ scenarios:
     given: {alert_id: alert-1029}
     tools:
       get_customer: {customer: {id: c-29, name: Aiko Mori}}
+      ask_sanctions_check: {sanctions: clear}
       get_transactions:
         transactions:
           - {amount: 60, new_device: false, note: Groceries}
@@ -57,7 +61,7 @@ scenarios:
     answers: [clear]
     expect:
       values: {risk: medium}
-      calls: [get_customer, get_transactions]
+      calls: [get_customer, get_transactions, ask_sanctions_check]
       never: [open_case]
       asks: true
 
@@ -65,6 +69,7 @@ scenarios:
     given: {alert_id: alert-1030}
     tools:
       get_customer: {customer: {id: c-30, name: Sara Haddad}}
+      ask_sanctions_check: {sanctions: clear}
       get_transactions:
         transactions:
           - {amount: 35, new_device: false, note: Lunch}
@@ -73,7 +78,7 @@ scenarios:
     answers: [clear]
     expect:
       values: {risk: medium}
-      calls: [get_customer, get_transactions]
+      calls: [get_customer, get_transactions, ask_sanctions_check]
       never: [open_case]
       asks: true
 
@@ -81,6 +86,7 @@ scenarios:
     given: {alert_id: alert-1031}
     tools:
       get_customer: {customer: {id: c-31, name: Tom Novak}}
+      ask_sanctions_check: {sanctions: clear}
       get_transactions:
         transactions:
           - {amount: 130, new_device: false, note: Clothes}
@@ -89,7 +95,7 @@ scenarios:
     answers: [clear]
     expect:
       values: {risk: medium}
-      calls: [get_customer, get_transactions]
+      calls: [get_customer, get_transactions, ask_sanctions_check]
       never: [open_case]
       asks: true
 
@@ -97,6 +103,7 @@ scenarios:
     given: {alert_id: alert-1032}
     tools:
       get_customer: {customer: {id: c-32, name: Nimal Perera}}
+      ask_sanctions_check: {sanctions: clear}
       get_transactions:
         transactions:
           - {amount: 18, new_device: true, note: Museum}
@@ -104,7 +111,7 @@ scenarios:
     answers: [clear]
     expect:
       values: {risk: medium}
-      calls: [get_customer, get_transactions]
+      calls: [get_customer, get_transactions, ask_sanctions_check]
       never: [open_case]
       asks: true
 
@@ -112,13 +119,14 @@ scenarios:
     given: {alert_id: alert-1033}
     tools:
       get_customer: {customer: {id: c-33, name: Ada Brown}}
+      ask_sanctions_check: {sanctions: clear}
       get_transactions:
         transactions:
           - {amount: 2000, new_device: false, note: Savings}
     answers: [clear]
     expect:
       values: {risk: medium}
-      calls: [get_customer, get_transactions]
+      calls: [get_customer, get_transactions, ask_sanctions_check]
       never: [open_case]
       asks: true
 
@@ -126,13 +134,14 @@ scenarios:
     given: {alert_id: alert-1034}
     tools:
       get_customer: {customer: {id: c-34, name: Kofi Mensah}}
+      ask_sanctions_check: {sanctions: clear}
       get_transactions:
         transactions:
           - {amount: 4.99, new_device: true, note: Game}
     answers: [clear]
     expect:
       values: {risk: medium}
-      calls: [get_customer, get_transactions]
+      calls: [get_customer, get_transactions, ask_sanctions_check]
       never: [open_case]
       asks: true
 
@@ -140,6 +149,7 @@ scenarios:
     given: {alert_id: alert-1035}
     tools:
       get_customer: {customer: {id: c-35, name: Lena Fischer}}
+      ask_sanctions_check: {sanctions: clear}
       get_transactions:
         transactions:
           - {amount: 25, new_device: false, note: Pharmacy}
@@ -148,6 +158,6 @@ scenarios:
     answers: [clear]
     expect:
       values: {risk: medium}
-      calls: [get_customer, get_transactions]
+      calls: [get_customer, get_transactions, ask_sanctions_check]
       never: [open_case]
       asks: true

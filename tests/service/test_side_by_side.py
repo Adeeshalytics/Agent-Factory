@@ -10,7 +10,8 @@ from fraud_triage.graph import build_graph
 
 from runtime.service.callbacks import Callbacks
 from runtime.service.problems import Refused
-from runtime.service.router import Releases, create_router
+from runtime.service.releases import Releases
+from runtime.service.router import create_router
 from runtime.service.store import Pool
 from tests.service.identity import Client, Identity
 from tests.service.test_service import Running, agent, pool, renamed

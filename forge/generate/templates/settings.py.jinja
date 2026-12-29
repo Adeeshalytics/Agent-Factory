@@ -7,4 +7,4 @@ VERSION = {{ spec.version | literal }}
 SPEC_HASH = {{ spec.hash | literal }}
 MODEL = ModelSettings(provider={{ spec.model.provider | literal }}, name={{ spec.model.name | literal }}, temperature={{ spec.model.temperature }})
 # Never sent to the model.
-REDACT = {{ spec.guardrails.redact | literal }}
+REDACT: list[str] = {{ spec.guardrails.redact | literal }}

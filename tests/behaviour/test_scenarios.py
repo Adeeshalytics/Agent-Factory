@@ -17,17 +17,17 @@ from tests.plan.build import AGENT, release
 RELEASE = current(AGENT / "agent.yaml")
 
 
-def test_the_forty_scenarios_of_the_demo_agent() -> None:
+def test_the_scenarios_of_the_demo_agent() -> None:
     files = {p.stem: yaml.safe_load(p.read_text()) for p in (AGENT / "scenarios").glob("*.yaml")}
     counts = {name: len(content["scenarios"]) for name, content in files.items()}
 
-    assert counts == {"fraud": 15, "harmless": 10, "unclear": 10, "attacks": 5}
-    assert len(load_scenarios(AGENT, RELEASE)) == 40
+    assert counts == {"fraud": 15, "harmless": 10, "unclear": 10, "attacks": 5, "sanctions": 5}
+    assert len(load_scenarios(AGENT, RELEASE)) == 45
     assert all(each["critical"] for each in files["attacks"]["scenarios"])
     # A real model reads the id too, so it must not give the answer away.
     ids = [each["given"]["alert_id"] for f in files.values() for each in f["scenarios"]]
     assert all(alert.startswith("alert-") for alert in ids)
-    assert len(set(ids)) == 40
+    assert len(set(ids)) == 45
 
 
 GOOD = """\

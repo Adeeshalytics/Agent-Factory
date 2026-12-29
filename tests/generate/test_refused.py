@@ -1,5 +1,6 @@
 """Specs that are valid, but that no working agent can be built from."""
 
+import json
 from pathlib import Path
 
 import pytest
@@ -74,7 +75,31 @@ REFUSED = {
         SPEC,
         "{id: assess, type: llm, prompt: prompts/assess.md, output: [risk], next: analyst_check}",
         "{id: assess, type: agent, card: other, next: analyst_check}",
-        'steps of type "agent" cannot be generated yet',
+        "cards/other.json not found: save it with forge fetch-card",
+    ),
+    "another agent gives nothing that is kept": (
+        SPEC,
+        "  sanctions: {type: enum, values: [clear, possible, match]}\n",
+        "",
+        'no state field keeps a result that "sanctions-check" always gives',
+    ),
+    "a default would look like an answer": (
+        SPEC,
+        "sanctions: {type: enum, values: [clear, possible, match]}",
+        "sanctions: {type: enum, values: [clear, possible, match], default: clear}",
+        '"sanctions" is filled by "sanctions-check", so it cannot be required or have a default',
+    ),
+    "a field with the name of the list of missing agents": (
+        SPEC,
+        "  case_ref: {type: string}",
+        "  case_ref: {type: string}\n  missing: {type: string}",
+        'rename the state field "missing"',
+    ),
+    "an agent that asks itself": (
+        SPEC,
+        "name: fraud-triage",
+        "name: sanctions-check",
+        '"check_sanctions" asks the agent itself, which would never end',
     ),
     "provider without an adapter": (
         SPEC,
@@ -101,6 +126,7 @@ def test_refused(case: str, demo: Path, edit: Edit) -> None:
 
     assert message in str(refused.value)
     assert {path.name for path in demo.iterdir() if path.is_dir()} == {
+        "cards",
         "prompts",
         "scenarios",
         "tools",
@@ -121,3 +147,15 @@ def test_the_analyst_is_warned_of_values_that_can_change_after_the_decision(
     notes = generate(demo / "agent.yaml").notes
 
     assert any('"again" can change "risk" after "analyst_check"' in note for note in notes)
+
+
+def test_a_step_cannot_depend_on_another_agent(demo: Path) -> None:
+    path = demo / BANK
+    listed = json.loads(path.read_text())
+    [tool] = [each for each in listed["tools"] if each["name"] == "open_case"]
+    tool["inputSchema"]["properties"]["sanctions"] = {"type": "string"}
+    tool["inputSchema"]["required"].append("sanctions")
+    path.write_text(json.dumps(listed))
+
+    with pytest.raises(GenerateError, match='needs "sanctions", which may not be set'):
+        generate(demo / "agent.yaml")

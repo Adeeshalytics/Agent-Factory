@@ -1,0 +1,124 @@
+/** Client for the {{ api.info.title }} agent, version {{ api.info.version }}. Needs nothing but fetch. */
+{% for type in types if type.fields %}
+
+export interface {{ type.name }} {
+{% for field in type.fields %}
+{% if field.text %}
+  /** {{ field.text }}. */
+{% endif %}
+  {{ field.name }}{% if not field.required %}?{% endif %}: {{ field.schema | typescript_type }};
+{% endfor %}
+}
+{% endfor %}
+{% for type in types if not type.fields %}
+
+export type {{ type.name }} = {{ type.schema | typescript_type }};
+{% endfor %}
+
+/** The agent refused the request. The code stays the same between versions, the text may not. */
+export class ApiError extends Error {
+  readonly status: number;
+  readonly code: string;
+  readonly traceId: string;
+
+  constructor(status: number, code: string, detail: string, traceId: string) {
+    super(`${detail} (${status} ${code}, trace ${traceId})`);
+    this.name = "ApiError";
+    this.status = status;
+    this.code = code;
+    this.traceId = traceId;
+  }
+}
+
+export type Token = () => string | Promise<string>;
+
+/** Gets access tokens with OAuth2 client credentials, and a new one before the old expires. */
+export function signIn(tokenUrl: string, client: string, secret: string): Token {
+  let token = "";
+  let goodUntil = 0;
+  return async () => {
+    if (Date.now() >= goodUntil) {
+      const answer = await fetch(tokenUrl, {
+        method: "POST",
+        headers: { Authorization: `Basic ${btoa(`${client}:${secret}`)}` },
+        body: new URLSearchParams({ grant_type: "client_credentials" }),
+      });
+      if (!answer.ok) throw new Error(`cannot sign in as ${client}: HTTP ${answer.status}`);
+      const found = (await answer.json()) as { access_token: string; expires_in: number };
+      goodUntil = Date.now() + (found.expires_in - 30) * 1000;
+      token = found.access_token;
+    }
+    return token;
+  };
+}
+
+/** Repeats a request that got no answer. The key makes sure that it counts only once. */
+export class Client {
+  readonly #url: string;
+  readonly #token: Token;
+  readonly #tries: number;
+
+  constructor(url: string, token: Token, tries = 5) {
+    this.#url = url.replace(/\/+$/, "");
+    this.#token = token;
+    this.#tries = tries;
+  }
+{% for operation in operations %}
+
+  /** {{ operation.summary }} */
+  {{ operation.name }}({% if operation.of_case %}id: string, {% endif %}
+{%- if operation.body %}body: {{ operation.body | typescript_type }}, {% endif %}
+{%- if operation.method == "POST" %}key: string = crypto.randomUUID(){% endif %}): Promise<Case> {
+    return this.#send({{ operation.method | literal }}, `{{ operation.path | replace("{case}", "${encodeURIComponent(id)}") }}`
+{%- if operation.body %}, body{% elif operation.method == "POST" %}, undefined{% endif %}
+{%- if operation.method == "POST" %}, key{% endif %});
+  }
+{% endfor %}
+
+  /** The case once it is no longer running: paused, finished, failed or cancelled. */
+  async wait(id: string, timeout = 60_000): Promise<Case> {
+    const end = Date.now() + timeout;
+    for (let pause = 100; ; pause = Math.min(2 * pause, 2000)) {
+      const found = await this.get(id);
+      if (found.status !== "running") return found;
+      if (Date.now() + pause > end) throw new Error(`case ${id} is still running`);
+      await sleep(pause);
+    }
+  }
+
+  async #send(method: string, path: string, body?: unknown, key?: string): Promise<Case> {
+    for (let attempt = 1; ; attempt++) {
+      const headers: Record<string, string> = { Authorization: `Bearer ${await this.#token()}` };
+      if (key !== undefined) headers["Idempotency-Key"] = key;
+      const request: RequestInit = { method, headers, signal: AbortSignal.timeout(30_000) };
+      if (body !== undefined) {
+        headers["Content-Type"] = "application/json";
+        request.body = JSON.stringify(body);
+      }
+      let pause = 250 * 2 ** attempt;
+      try {
+        const answer = await fetch(this.#url + path, request);
+        if (answer.ok) return (await answer.json()) as Case;
+        const again = [429, 502, 503].includes(answer.status);
+        if (!again || attempt >= this.#tries) throw await refusal(answer);
+        pause = Number(answer.headers.get("Retry-After") ?? pause / 1000) * 1000;
+      } catch (error) {
+        if (error instanceof ApiError || attempt >= this.#tries) throw error;
+      }
+      await sleep(pause);
+    }
+  }
+}
+
+async function refusal(answer: Response): Promise<ApiError> {
+  try {
+    const said = (await answer.json()) as Problem;
+    return new ApiError(answer.status, said.code, said.detail, said.trace_id);
+  } catch {
+    return new ApiError(answer.status, "unknown", "the answer was not from the agent", "");
+  }
+}
+
+function sleep(milliseconds: number): Promise<void> {
+  return new Promise((done) => setTimeout(done, milliseconds));
+}

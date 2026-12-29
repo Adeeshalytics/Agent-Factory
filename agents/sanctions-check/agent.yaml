@@ -1,0 +1,28 @@
+apiVersion: agent/v1
+name: sanctions-check
+version: 1.0.0
+description: Compares the name of a customer with a sanctions list.
+
+model:
+  # No step uses it. Whether a name is on the list must not depend on a model.
+  provider: fake
+  name: none
+
+state:
+  customer: {type: object, required: true}
+  entries: {type: array}
+  sanctions: {type: enum, values: [clear, possible, match]}
+
+tools:
+  - {name: search_list, server: sanctions-list, access: read}
+
+steps:
+  - {id: search, type: tools, use: [search_list], next: compare}
+  - {id: compare, type: code, function: names.compare, output: [sanctions], next: end}
+
+guardrails:
+  max_steps: 10
+
+api:
+  # Another agent asks again and again until a case is finished.
+  rate_limit: 6000/minute

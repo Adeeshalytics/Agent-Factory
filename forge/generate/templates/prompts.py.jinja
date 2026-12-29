@@ -1,6 +1,6 @@
 """The prompt of each step that asks the model."""
 
-PROMPTS = {
+PROMPTS: dict[str, str] = {
 {% for step, text in prompts.items() %}
     {{ step | literal }}: {{ text | text_block }},
 {% endfor %}

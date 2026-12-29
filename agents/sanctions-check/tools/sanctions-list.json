@@ -1,0 +1,75 @@
+{
+  "tools": [
+    {
+      "description": "Every entry with a word like one in the name. Whether it is the same person is not said.",
+      "inputSchema": {
+        "$defs": {
+          "Customer": {
+            "properties": {
+              "name": {
+                "maxLength": 500,
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [
+              "name"
+            ],
+            "title": "Customer",
+            "type": "object"
+          }
+        },
+        "properties": {
+          "customer": {
+            "$ref": "#/$defs/Customer"
+          }
+        },
+        "required": [
+          "customer"
+        ],
+        "type": "object"
+      },
+      "name": "search_list",
+      "outputSchema": {
+        "$defs": {
+          "Entry": {
+            "properties": {
+              "also_known_as": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "name": {
+                "type": "string"
+              },
+              "reference": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "reference",
+              "name",
+              "also_known_as"
+            ],
+            "title": "Entry",
+            "type": "object"
+          }
+        },
+        "properties": {
+          "entries": {
+            "items": {
+              "$ref": "#/$defs/Entry"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "entries"
+        ],
+        "title": "EntriesFound",
+        "type": "object"
+      }
+    }
+  ]
+}

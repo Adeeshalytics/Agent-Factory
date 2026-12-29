@@ -26,6 +26,8 @@ class NormalSpec(Part):
     api_version: str
     name: str
     version: str
+    # Like behaviour below, left out while nobody has set it.
+    description: str | None = Field(default=None, exclude_if=lambda value: value is None)
     model: Model
     state: dict[str, StateField]
     tools: dict[str, Tool]
@@ -59,6 +61,7 @@ def normalise(spec: AgentSpec, prompts: dict[str, bytes]) -> NormalSpec:
         api_version=spec.api_version,
         name=spec.name,
         version=spec.version,
+        description=spec.description,
         model=spec.model,
         state={name: _state_field(field) for name, field in spec.state.items()},
         tools={tool.name: tool for tool in spec.tools},

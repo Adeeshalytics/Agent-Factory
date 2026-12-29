@@ -1,0 +1,41 @@
+# The address of the agent. Stays while releases come and go. Started by forge apply.
+name: ${AGENT_PROJECT:?set by forge apply}-router
+
+services:
+  router:
+    image: ${ROUTER_IMAGE:?set by forge apply}
+    command: [.venv/bin/python, -m, runtime.service.router]
+    labels:
+      agent.name: ${AGENT_PROJECT}
+    environment:
+      AGENT: ${AGENT_NAME:?set by forge apply}
+      # {release} becomes the version, with dashes for dots.
+      RELEASE_URL: http://${AGENT_PROJECT}-{release}:8000
+      DATABASE_URL: ${AGENT_DATABASE_URL:-postgresql://postgres:postgres@postgres:5432/agent}
+      # Between the router and the releases only. Callers and forge sign in.
+      ADMIN_TOKEN: ${ADMIN_TOKEN:-local-admin}
+      OAUTH_ISSUER: ${OAUTH_ISSUER:-http://127.0.0.1:58090/realms/agents}
+      OAUTH_KEYS_URL: ${OAUTH_KEYS_URL:-http://keycloak:8080/realms/agents/protocol/openid-connect/certs}
+      # A token for another agent is refused here.
+      OAUTH_AUDIENCE: ${OAUTH_AUDIENCE:-sanctions-check}
+      REDIS_URL: ${REDIS_URL:-redis://redis:6379}
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
+      OTEL_EXPORTER_OTLP_HEADERS: ${OTEL_EXPORTER_OTLP_HEADERS:-}
+      # The address on the agent card. Only needed behind a proxy that hides the real one.
+      PUBLIC_URL: ${PUBLIC_URL:-}
+    networks:
+      default:
+        aliases: ["${AGENT_PROJECT}"]
+    ports:
+      - "127.0.0.1:${AGENT_PORT:-58101}:8000"
+    stop_grace_period: 60s
+    healthcheck:
+      test: [CMD, .venv/bin/python, -c, "import urllib.request as r; r.urlopen('http://127.0.0.1:8000/health', timeout=2)"]
+      interval: 2s
+      timeout: 5s
+      retries: 20
+
+networks:
+  default:
+    name: agentfactory_default
+    external: true

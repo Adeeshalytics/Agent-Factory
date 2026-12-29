@@ -1,0 +1,321 @@
+{
+  "x-generated": "by forge from agent.yaml, spec sha256:9f320ee78762243f57ed74d54a7f9c16b1345e4244a5cbfcd5026c1e46116483, code sha256:1f70d9b69e667d2a4ae94b93e62a672ecb153dc1d81a36393cf7638050b0521d",
+  "openapi": "3.1.0",
+  "info": {
+    "title": "sanctions-check",
+    "version": "1.0.0",
+    "description": "Compares the name of a customer with a sanctions list."
+  },
+  "security": [
+    {
+      "token": []
+    }
+  ],
+  "paths": {
+    "/v1/cases": {
+      "post": {
+        "operationId": "start",
+        "summary": "Start a case",
+        "description": "Needs the scope cases.write.",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 255
+            },
+            "description": "The same again if the request is repeated"
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "The case",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Case"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Nothing has changed, unless the status is 502",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Given"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/cases/{case}": {
+      "get": {
+        "operationId": "get",
+        "summary": "Look at a case",
+        "description": "Needs the scope cases.write or cases.approve.",
+        "parameters": [
+          {
+            "name": "case",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The case",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Case"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Nothing has changed, unless the status is 502",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/cases/{case}/retry": {
+      "post": {
+        "operationId": "retry",
+        "summary": "Run the step that failed once more",
+        "description": "Needs the scope cases.write.",
+        "parameters": [
+          {
+            "name": "case",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 255
+            },
+            "description": "The same again if the request is repeated"
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "The case",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Case"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Nothing has changed, unless the status is 502",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/cases/{case}/cancel": {
+      "post": {
+        "operationId": "cancel",
+        "summary": "Stop a case",
+        "description": "Needs the scope cases.write.",
+        "parameters": [
+          {
+            "name": "case",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 255
+            },
+            "description": "The same again if the request is repeated"
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "The case",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Case"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Nothing has changed, unless the status is 502",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "token": {
+        "type": "http",
+        "scheme": "bearer"
+      }
+    },
+    "schemas": {
+      "Given": {
+        "type": "object",
+        "properties": {
+          "customer": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "customer"
+        ],
+        "additionalProperties": false
+      },
+      "Result": {
+        "type": "object",
+        "properties": {
+          "sanctions": {
+            "type": "string",
+            "enum": [
+              "clear",
+              "match",
+              "possible"
+            ]
+          }
+        },
+        "required": [
+          "sanctions"
+        ]
+      },
+      "Case": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "cancelled",
+              "failed",
+              "finished",
+              "paused",
+              "running"
+            ]
+          },
+          "step": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Where the case goes on"
+          },
+          "release": {
+            "type": "string"
+          },
+          "result": {
+            "$ref": "#/components/schemas/Result"
+          },
+          "reason": {
+            "type": "string",
+            "description": "The kind of error a failed case stopped with"
+          },
+          "cancelling": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "status",
+          "step",
+          "release"
+        ]
+      },
+      "Problem": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "status": {
+            "type": "integer"
+          },
+          "detail": {
+            "type": "string"
+          },
+          "code": {
+            "type": "string",
+            "description": "Does not change, unlike the text"
+          },
+          "trace_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "title",
+          "status",
+          "detail",
+          "code",
+          "trace_id"
+        ]
+      }
+    }
+  }
+}

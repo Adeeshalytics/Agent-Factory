@@ -4,7 +4,7 @@ import httpx
 import pytest
 
 from forge.apply.agent import AgentRefused, RunningAgent
-from forge.apply.signin import ClientSignIn, SignInError
+from runtime.signin import ClientSignIn, SignInError
 
 
 def test_a_token_is_used_until_it_is_about_to_expire(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -15,8 +15,8 @@ def test_a_token_is_used_until_it_is_about_to_expire(monkeypatch: pytest.MonkeyP
         content = {"access_token": f"token-{len(given)}", "expires_in": 300}
         return httpx.Response(200, json=content, request=httpx.Request("POST", url))
 
-    monkeypatch.setattr("forge.apply.signin.httpx.post", post)
-    monkeypatch.setattr("forge.apply.signin.time.monotonic", lambda: now[0])
+    monkeypatch.setattr("runtime.signin.httpx.post", post)
+    monkeypatch.setattr("runtime.signin.time.monotonic", lambda: now[0])
     sign_in = ClientSignIn("http://sign-in", "forge", "secret")
 
     assert [sign_in.token(), sign_in.token()] == ["token-1", "token-1"]

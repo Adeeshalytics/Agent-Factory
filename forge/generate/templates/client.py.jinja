@@ -1,0 +1,121 @@
+"""Client for the {{ api.info.title }} agent, version {{ api.info.version }}. Needs only httpx."""
+
+from __future__ import annotations
+
+import time
+from collections.abc import Callable
+from typing import Any, Literal, NotRequired, TypedDict, cast
+from uuid import uuid4
+
+import httpx
+
+{% for type in types if type.fields %}
+
+class {{ type.name }}(TypedDict):
+{% for field in type.fields %}
+{% if field.text %}
+    # {{ field.text }}.
+{% endif %}
+    {{ field.name }}: {% if field.required %}{{ field.schema | python_type }}{% else %}NotRequired[{{ field.schema | python_type }}]{% endif %}
+
+{% endfor %}
+
+{% endfor %}
+{% for type in types if not type.fields %}
+{{ type.name }} = {{ type.schema | python_type }}
+{% endfor %}
+
+
+class ApiError(Exception):
+    """The agent refused the request. The code stays the same between versions, the text may not."""
+
+    def __init__(self, status: int, code: str, detail: str, trace_id: str) -> None:
+        super().__init__(f"{detail} ({status} {code}, trace {trace_id})")
+        self.status = status
+        self.code = code
+        self.detail = detail
+        self.trace_id = trace_id
+
+
+class SignIn:
+    """Gets access tokens with OAuth2 client credentials, and a new one before the old expires."""
+
+    def __init__(self, token_url: str, client: str, secret: str) -> None:
+        self._token_url = token_url
+        self._auth = (client, secret)
+        self._token = ""
+        self._good_until = 0.0
+
+    def __call__(self) -> str:
+        if time.monotonic() >= self._good_until:
+            form = {"grant_type": "client_credentials"}
+            answer = httpx.post(self._token_url, data=form, auth=self._auth).raise_for_status()
+            found = answer.json()
+            self._good_until = time.monotonic() + found["expires_in"] - 30
+            self._token = found["access_token"]
+        return self._token
+
+
+class Client:
+    """Repeats a request that got no answer. The key makes sure that it counts only once."""
+
+    def __init__(
+        self,
+        url: str,
+        token: Callable[[], str],
+        http: httpx.Client | None = None,
+        tries: int = 5,
+    ) -> None:
+        self._url = url.rstrip("/")
+        self._token = token
+        self._http = http or httpx.Client(timeout=30)
+        self._tries = tries
+{% for operation in operations %}
+
+    def {{ operation.name }}(self
+{%- if operation.of_case %}, case: str{% endif %}
+{%- if operation.body %}, body: {{ operation.body | python_type }}{% endif %}
+{%- if operation.method == "POST" %}, key: str | None = None{% endif %}) -> Case:
+        """{{ operation.summary }}"""
+        return self._send({{ operation.method | literal }}, {% if operation.of_case %}f{% endif %}{{ operation.path | literal }}
+{%- if operation.body %}, body{% elif operation.method == "POST" %}, None{% endif %}
+{%- if operation.method == "POST" %}, key or uuid4().hex{% endif %})
+{% endfor %}
+
+    def wait(self, case: str, timeout: float = 60) -> Case:
+        """The case once it is no longer running: paused, finished, failed or cancelled."""
+        end, pause = time.monotonic() + timeout, 0.1
+        while (found := self.get(case))["status"] == "running":
+            if time.monotonic() + pause > end:
+                raise TimeoutError(f"case {case} is still running after {timeout:g} seconds")
+            time.sleep(pause)
+            pause = min(2 * pause, 2)
+        return found
+
+    def _send(self, method: str, path: str, body: Any = None, key: str | None = None) -> Case:
+        for attempt in range(1, self._tries + 1):
+            headers = {"Authorization": f"Bearer {self._token()}"}
+            if key is not None:
+                headers["Idempotency-Key"] = key
+            pause = 0.25 * 2**attempt
+            try:
+                answer = self._http.request(method, self._url + path, json=body, headers=headers)
+            except httpx.TransportError:
+                if attempt == self._tries:
+                    raise
+            else:
+                if answer.is_success:
+                    return cast(Case, answer.json())
+                if answer.status_code not in (429, 502, 503) or attempt == self._tries:
+                    raise _error(answer)
+                pause = float(answer.headers.get("Retry-After", pause))
+            time.sleep(pause)
+        raise ValueError("tries must be at least 1")
+
+
+def _error(answer: httpx.Response) -> ApiError:
+    try:
+        said = answer.json()
+        return ApiError(answer.status_code, said["code"], said["detail"], said["trace_id"])
+    except (ValueError, KeyError, TypeError):
+        return ApiError(answer.status_code, "unknown", "the answer was not from the agent", "")

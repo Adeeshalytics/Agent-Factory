@@ -57,6 +57,30 @@ def move_approval_to_code(parts: Parts) -> None:
     declare("analyst_check", "prepare")(parts)
 
 
+def all_of(*changes: Change) -> Change:
+    def change(parts: Parts) -> None:
+        for each in changes:
+            each(parts)
+
+    return change
+
+
+def needs_alert(parts: Parts) -> None:
+    takes = parts.cards["sanctions-check"]["inputSchema"]
+    takes["properties"]["alert_id"] = {"type": "string"}
+    takes["required"].append("alert_id")
+
+
+def may_say_more(*names: str) -> Change:
+    def change(parts: Parts) -> None:
+        parts.state["note"] = {"type": "string"}
+        for name in names:
+            gives = parts.cards["sanctions-check"]["outputSchema"]["properties"]
+            gives[name] = {"type": "string"}
+
+    return change
+
+
 def new_step(parts: Parts) -> None:
     parts.add_step({"id": "tidy", "type": "code", "function": "rules.tidy"}, after="assess")
 
@@ -367,7 +391,12 @@ RULES = {
         MAJOR,
     ),
     "tool loses an output": Rule(
-        forget_case_ref, [(BREAKING, 'tool open_case: result "case_ref" removed')], MAJOR
+        forget_case_ref,
+        [
+            (BREAKING, 'tool open_case: result "case_ref" removed'),
+            (BREAKING, 'callers no longer get the result "case_ref"'),
+        ],
+        MAJOR,
     ),
     "output may be missing": Rule(
         lambda parts: parts.returns("open_case").update(required=[]),
@@ -398,6 +427,40 @@ RULES = {
         lambda parts: parts.tool("open_case").update(server="bank-two"),
         [(WARNING, 'tool open_case moved from server "bank" to "bank-two"')],
         PATCH,
+    ),
+    # Other agents
+    "asks another agent": Rule(
+        Parts.ask_agent,
+        [
+            (BEHAVIOUR, 'new step "check_sanctions" (agent)'),
+            (BEHAVIOUR, '"gather_context" goes to "check_sanctions", not "assess"'),
+            (SAFE, 'state field "sanctions" added'),
+        ],
+        MINOR,
+    ),
+    "another agent needs more": Rule(
+        all_of(Parts.ask_agent, needs_alert),
+        [(BREAKING, 'agent sanctions-check: new required field "alert_id"')],
+        MAJOR,
+        before=Parts.ask_agent,
+    ),
+    "another agent says less": Rule(
+        all_of(Parts.ask_agent, may_say_more()),
+        [
+            (BREAKING, 'agent sanctions-check: result "note" removed'),
+            (BREAKING, 'callers no longer get the result "note"'),
+        ],
+        MAJOR,
+        before=all_of(Parts.ask_agent, may_say_more("note")),
+    ),
+    "another agent describes itself in other words": Rule(
+        all_of(
+            Parts.ask_agent,
+            lambda parts: parts.cards["sanctions-check"].update(description="Looks at names."),
+        ),
+        [(BEHAVIOUR, "the description of agent sanctions-check changed")],
+        PATCH,
+        before=Parts.ask_agent,
     ),
     # Settings
     "prompt changed": Rule(
@@ -462,6 +525,27 @@ def test_rule(name: str) -> None:
     assert (plan.needed or PATCH) is rule.needs
 
 
+def test_a_result_that_callers_always_got_may_now_be_missing() -> None:
+    def skip_the_model(parts: Parts) -> None:
+        # Somebody else fills the risk, but only if they answer.
+        ask_for_risk(parts)
+        parts.step("check_sanctions")["next"] = "analyst_check"
+        parts.spec["steps"].remove(parts.step("assess"))
+        parts.spec["tools"].remove(parts.tool("open_case"))
+        parts.spec["steps"].remove(parts.step("open_case"))
+        parts.step("analyst_check")["routes"] = {"escalate": "end", "clear": "end"}
+
+    def ask_for_risk(parts: Parts) -> None:
+        parts.ask_agent()
+        gives = parts.cards["sanctions-check"]["outputSchema"]
+        gives["properties"]["risk"] = {"type": "string", "enum": ["low", "medium", "high"]}
+        gives["required"].append("risk")
+
+    said = [finding.message for finding in compare(release(), release(skip_the_model)).findings]
+
+    assert 'the result "risk" of a finished case may now be missing' in said
+
+
 # The old release finishes its own cases, but callers and tool servers are shared.
 STILL_BREAKING = {
     "field renamed",  # The tool result it comes from is renamed too.
@@ -475,6 +559,8 @@ STILL_BREAKING = {
     "tool loses an output",
     "output may be missing",
     "API scope changed",
+    "another agent needs more",
+    "another agent says less",
 }
 
 

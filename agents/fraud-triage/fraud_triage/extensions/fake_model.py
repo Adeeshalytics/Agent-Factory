@@ -31,7 +31,16 @@ def assess(prompt: str, known: dict[str, Any]) -> dict[str, str]:
         signs.append(any(each["new_device"] for each in moved))
     if not signs:
         return {"risk": _guess(known["alert_id"])}
-    return {"risk": RISKS[sum(signs)]}
+    return {"risk": RISKS[max(sum(signs), _sanctions(asked, known.get("sanctions")))]}
+
+
+def _sanctions(asked: str, found: str | None) -> int:
+    """The lowest risk that the prompt allows for what the sanctions check found."""
+    if found == "match" and "a match is always high" in asked:
+        return 2
+    if found == "possible" and "a possible match is at least medium" in asked:
+        return 1
+    return int(found is None and "no sanctions result" in asked)
 
 
 def _is_unusual(amounts: list[float]) -> bool:

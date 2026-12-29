@@ -81,5 +81,19 @@ services:
       timeout: 5s
       retries: 30
 
+  sanctions-list:
+    build:
+      context: .
+      dockerfile: services/sanctions-list/Dockerfile
+    environment:
+      HOST: 0.0.0.0
+    ports:
+      - "127.0.0.1:58002:8000"
+    healthcheck:
+      test: [CMD, .venv/bin/python, -c, "import socket; socket.create_connection(('127.0.0.1', 8000), 2)"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+
 volumes:
   postgres-data:

@@ -3,11 +3,11 @@
 from collections.abc import Iterator
 
 from forge.generate.bind import always_set, bind, bindable, reachable, ready_after
-from forge.generate.contracts import kind_of_field
+from forge.generate.contracts import called, kind_of_field
 from forge.lock.release import Release
 from forge.plan.findings import Finding, behaviour, breaking, for_cases, safe, warning
 from forge.plan.upgrade import Upgrade
-from forge.spec.models import ApprovalStep, CodeStep, LlmStep, StateField, ToolsStep
+from forge.spec.models import ApprovalStep, CodeStep, LlmStep, StateField
 
 BY_NAME = "a saved case keeps the value under the old name, and the new release drops it"
 STILL_SENT = "callers still send it with a new case, and the new release refuses that"
@@ -56,12 +56,11 @@ def _later_users(up: Upgrade, field: str) -> list[str]:
 
 def _reads(release: Release, name: str, field: str) -> bool:
     spec, step = release.spec, release.spec.steps[name]
-    if isinstance(step, ToolsStep):
-        return any(field in bindable(release.contracts[tool], spec) for tool in step.use)
+    if calls := called(step):
+        return any(field in bindable(release.contracts[call], spec) for call in calls)
     if isinstance(step, ApprovalStep):
-        guarded = [n for n, tool in spec.tools.items() if tool.approval == name]
-        shown = {n for tool in guarded for n in bindable(release.contracts[tool], spec)}
-        return field in step.output or field in shown or not guarded
+        shown = bind(spec, release.contracts).shown.get(name)
+        return field in step.output or shown is None or field in {each.name for each in shown}
     # The model and custom code are given every field.
     return isinstance(step, LlmStep | CodeStep)
 

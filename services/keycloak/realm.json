@@ -4,7 +4,7 @@
   "accessTokenLifespan": 300,
   "clientScopes": [
     {
-      "name": "audience",
+      "name": "for-fraud-triage",
       "protocol": "openid-connect",
       "attributes": {
         "include.in.token.scope": "false"
@@ -15,7 +15,26 @@
           "protocol": "openid-connect",
           "protocolMapper": "oidc-audience-mapper",
           "config": {
-            "included.custom.audience": "agents",
+            "included.custom.audience": "fraud-triage",
+            "access.token.claim": "true",
+            "id.token.claim": "false"
+          }
+        }
+      ]
+    },
+    {
+      "name": "for-sanctions-check",
+      "protocol": "openid-connect",
+      "attributes": {
+        "include.in.token.scope": "false"
+      },
+      "protocolMappers": [
+        {
+          "name": "audience",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.custom.audience": "sanctions-check",
             "access.token.claim": "true",
             "id.token.claim": "false"
           }
@@ -53,7 +72,7 @@
       "standardFlowEnabled": false,
       "directAccessGrantsEnabled": false,
       "defaultClientScopes": [
-        "audience",
+        "for-fraud-triage",
         "cases.write"
       ],
       "optionalClientScopes": []
@@ -66,7 +85,7 @@
       "standardFlowEnabled": false,
       "directAccessGrantsEnabled": false,
       "defaultClientScopes": [
-        "audience",
+        "for-fraud-triage",
         "cases.approve"
       ],
       "optionalClientScopes": []
@@ -79,8 +98,22 @@
       "standardFlowEnabled": false,
       "directAccessGrantsEnabled": false,
       "defaultClientScopes": [
-        "audience",
+        "for-fraud-triage",
+        "for-sanctions-check",
         "agents.admin"
+      ],
+      "optionalClientScopes": []
+    },
+    {
+      "clientId": "fraud-triage",
+      "secret": "local-fraud-triage",
+      "publicClient": false,
+      "serviceAccountsEnabled": true,
+      "standardFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "defaultClientScopes": [
+        "for-sanctions-check",
+        "cases.write"
       ],
       "optionalClientScopes": []
     }

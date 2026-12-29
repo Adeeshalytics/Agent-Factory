@@ -24,6 +24,11 @@ class Parts:
         self.spec["version"] = "1.0.0"
         # The rules are tested against the default scopes and rate limit.
         del self.spec["api"]
+        # Most rules are about what every agent has. The other agent is added where it counts.
+        self.cards: dict[str, dict[str, Any]] = {}
+        del self.spec["description"], self.state["sanctions"]
+        self.step("gather_context")["next"] = "assess"
+        self.spec["steps"].remove(self.step("check_sanctions"))
         self.prompts = {"prompts/assess.md": b"Assess the risk."}
         listed = json.loads((AGENT / "tools" / "bank.json").read_text())["tools"]
         self.tools: dict[str, dict[str, Any]] = {tool["name"]: tool for tool in listed}
@@ -52,6 +57,15 @@ class Parts:
         self.spec["steps"].append({**step, "next": self.step(after)["next"]})
         self.step(after)["next"] = step["id"]
 
+    def ask_agent(self) -> None:
+        """What the demo agent does: ask the sanctions agent before it assesses the risk."""
+        self.cards["sanctions-check"] = json.loads(
+            (AGENT / "cards" / "sanctions-check.json").read_text()
+        )
+        self.state["sanctions"] = {"type": "enum", "values": ["clear", "possible", "match"]}
+        step = {"id": "check_sanctions", "type": "agent", "card": "sanctions-check"}
+        self.add_step(step, after="gather_context")
+
     def rename_step(self, old: str, new: str) -> None:
         self.spec = json.loads(json.dumps(self.spec).replace(f'"{old}"', f'"{new}"'))
 
@@ -62,6 +76,7 @@ class Parts:
         release = Release(
             spec=normalise(spec, self.prompts),
             tools={name: tool for name, tool in self.tools.items() if name in used},
+            agents=self.cards,
             features=self.features,
             code=self.code,
             packages=self.packages,

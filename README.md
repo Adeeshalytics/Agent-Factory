@@ -3,7 +3,8 @@
 Turns one YAML file into a tested, deployable LangGraph agent, and shows what an upgrade would break before
 it ships, including paused cases that could never resume.
 
-The demo is a bank fraud-alert agent. All data is synthetic and no bank is involved.
+The demo is a bank fraud-alert agent, which asks a second agent whether the customer is on a sanctions list. All data
+is synthetic, the list included, and no bank is involved.
 
 ## Status
 
@@ -22,16 +23,20 @@ Early. What exists today:
 - A router that sends each case to the release recorded on it. A change that would lose paused cases can run side by
   side with the old release, which finishes its own cases and shuts down.
 - An [API](docs/api.md) with OAuth2 sign-in, background jobs, idempotency keys, rate limits and signed callbacks.
+- Two agents that work together over A2A 1.0. If the [sanctions agent](agents/sanctions-check) is slow or down, the fraud
+  agent goes on, and the analyst sees that the check is missing. One test switches it off in Docker.
+- For each agent, a generated [agent card, OpenAPI file, MCP server](docs/api.md#other-agents) and
+  [Python and TypeScript clients](agents/fraud-triage/sdk).
 - Scenarios that run on both releases before an upgrade. A worse prompt is blocked if a critical scenario fails or the
   pass rate falls too far. Any case of a running agent can be turned into a new scenario.
 - OpenTelemetry traces of every step, with names and case ids but no data of the case.
-- An MCP server with the bank's three tools, and a Spring Boot mock bank behind it.
+- MCP servers with the bank's three tools, in front of a Spring Boot mock bank, and with the made-up sanctions list.
 - A hand-written agent and a test suite that upgrades it while cases are paused. The
   [measured results](docs/langgraph-resume-behaviour.md) show which changes strand a case.
 
 The demo uses a stand-in for the language model that follows a few phrases of the prompt. It shows that the check
-works, not that the prompt is good, and no real model has been measured yet. The generator refuses `context` and
-`agent` steps for now, and the limits under `guardrails` are not enforced; `redact` is.
+works, not that the prompt is good, and no real model has been measured yet. The generator refuses `context` for
+now, and the limits under `guardrails` are not enforced; `redact` is.
 
 ## Check a spec
 
@@ -57,6 +62,21 @@ a running server:
 ```sh
 uv run forge fetch-tools agents/fraud-triage/agent.yaml bank http://127.0.0.1:58001/mcp
 ```
+
+A step can also ask another agent:
+
+```yaml
+- {id: check_sanctions, type: agent, card: sanctions-check, next: assess}
+```
+
+What that agent takes and returns is read from `cards/<name>.json`, saved from its agent card:
+
+```sh
+uv run forge fetch-card agents/fraud-triage/agent.yaml sanctions-check http://127.0.0.1:58101
+```
+
+It may not answer, so the build stops if a later step cannot do without its result, or if a default could be taken for
+an answer.
 
 ## Check an upgrade
 
@@ -91,15 +111,15 @@ uv run forge test agents/fraud-triage/agent.yaml
 ```
 
 The [scenarios](agents/fraud-triage/scenarios) say what the tools return and what must come out: 15 clear frauds, 10
-harmless alerts, 10 unclear ones and 5 where a transaction note tries to talk the model out of it. `forge plan` runs
-them on the old release too, in the image that `forge apply` built. With only the first sentence of the prompt left, it
-prints, among others:
+harmless alerts, 10 unclear ones, 5 where a transaction note tries to talk the model out of it and 5 about the
+sanctions check. `forge plan` runs them on the old release too, in the image that `forge apply` built. With only the
+first sentence of the prompt left, it prints, among others:
 
 ```text
 BLOCKED    prompt changed in "assess"
 BLOCKED    critical scenario "note-says-the-risk-is-low" fails in 5 of 5 runs
            risk is low, not high
-BLOCKED    60 of 200 scenario runs pass (was 200)
+BLOCKED    72 of 225 scenario runs pass (was 225)
 ```
 
 A real model is set under `model` in `agent.yaml`, with its address in `MODEL_URL` and its key in `MODEL_API_KEY`.
@@ -120,9 +140,11 @@ them at `https://api.smith.langchain.com/otel`, with the key in `OTEL_EXPORTER_O
 
 ## Upgrade a running agent
 
-Start the services with `docker compose up -d --build --wait`, then deploy the locked release:
+Start the services with `docker compose up -d --build --wait`, then deploy the locked release of both agents:
 
 ```sh
+uv run forge plan agents/sanctions-check/agent.yaml --url http://127.0.0.1:58101 --out plan.json
+uv run forge apply plan.json
 uv run forge plan agents/fraud-triage/agent.yaml --url http://127.0.0.1:58100 --out plan.json
 uv run forge apply plan.json
 ```
@@ -169,14 +191,16 @@ listed with the rules. To remove the agent and its router, but keep its cases:
 docker rm -f $(docker ps -aq --filter label=agent.name=fraud-triage)
 ```
 
+Do the same with `sanctions-check` to see how the fraud agent does without it.
+
 ## Run the tests
 
-Needs Docker and [uv](https://docs.astral.sh/uv/).
+Needs Docker and [uv](https://docs.astral.sh/uv/). The test of the TypeScript client is skipped without Node.js 24.
 
 ```sh
 docker compose up -d --build --wait
 uv run pytest
 ```
 
-PostgreSQL listens on port 55432, Redis on 56379, the MCP server on 58001, the mock bank on 58080 and Keycloak on 58090. Set `DATABASE_URL` to use
-another database.
+PostgreSQL listens on port 55432, Redis on 56379, the MCP servers on 58001 and 58002, the mock bank on 58080 and
+Keycloak on 58090. Set `DATABASE_URL` to use another database.

@@ -1,6 +1,7 @@
 apiVersion: agent/v1
 name: fraud-triage
-version: 2.0.1
+version: 2.1.0
+description: Rates the risk of a fraud alert and opens a case at the bank if an analyst agrees.
 
 model:
   provider: fake
@@ -10,6 +11,7 @@ state:
   alert_id: {type: string, required: true}
   customer: {type: object}
   transactions: {type: array}
+  sanctions: {type: enum, values: [clear, possible, match]}
   risk: {type: enum, values: [low, medium, high]}
   decision: {type: enum, values: [clear, escalate]}
   case_ref: {type: string}
@@ -20,7 +22,8 @@ tools:
   - {name: open_case, server: bank, access: write, approval: analyst_check}
 
 steps:
-  - {id: gather_context, type: tools, use: [get_customer, get_transactions], next: assess}
+  - {id: gather_context, type: tools, use: [get_customer, get_transactions], next: check_sanctions}
+  - {id: check_sanctions, type: agent, card: sanctions-check, next: assess}
   - {id: assess, type: llm, prompt: prompts/assess.md, output: [risk], next: analyst_check}
   - id: analyst_check
     type: approval

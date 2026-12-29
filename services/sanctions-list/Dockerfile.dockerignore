@@ -1,0 +1,4 @@
+*
+!pyproject.toml
+!uv.lock
+!services/sanctions-list/sanctions_list.py

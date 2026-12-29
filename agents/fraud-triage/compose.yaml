@@ -1,5 +1,6 @@
-# One release of the agent, in two containers. forge apply sets every AGENT_ variable without a default, and starts each release as a
-# project of its own, so that two can run side by side. Only the router can reach them.
+# One release of the agent, in two containers. forge apply sets every AGENT_ variable without a
+# default, and starts each release as a project of its own, so that two can run side by side. Only
+# the router can reach them.
 name: ${AGENT_PROJECT:?set by forge apply}-${AGENT_SLOT:?set by forge apply}
 
 services:
@@ -11,6 +12,11 @@ services:
     environment:
       DATABASE_URL: ${AGENT_DATABASE_URL:-postgresql://postgres:postgres@postgres:5432/agent}
       TOOL_SERVERS: '{"bank": "http://bank-tools:8000/mcp"}'
+      # The other agent, by the name on its card. Without it, cases go on and say so.
+      AGENT_SERVERS: '{"sanctions-check": "${SANCTIONS_CHECK_URL:-http://sanctions-check:8000}"}'
+      OAUTH_TOKEN_URL: ${OAUTH_TOKEN_URL:-http://keycloak:8080/realms/agents/protocol/openid-connect/token}
+      OAUTH_CLIENT: ${OAUTH_CLIENT:-fraud-triage}
+      OAUTH_CLIENT_SECRET: ${OAUTH_CLIENT_SECRET:-local-fraud-triage}
       ADMIN_TOKEN: ${ADMIN_TOKEN:-local-admin}
       OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
       OTEL_EXPORTER_OTLP_HEADERS: ${OTEL_EXPORTER_OTLP_HEADERS:-}

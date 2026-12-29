@@ -7,8 +7,8 @@ from typing import Any
 
 import httpx
 
-from forge.apply.signin import ClientSignIn, SignInError
 from forge.lock.release import Release, parse_lock
+from runtime.signin import ClientSignIn, SignInError
 
 
 class AgentError(Exception):
@@ -51,11 +51,14 @@ class RunningAgent:
             found.setdefault(case["release"], Counter())[case["step"]] += 1
         return {version: dict(sorted(steps.items())) for version, steps in found.items()}
 
-    def problems(self, version: str, cases_of: str | None = None) -> list[str]:
-        """What keeps a release from working, also with the waiting cases of another one."""
+    def check(self, version: str, cases_of: str | None = None) -> tuple[list[str], list[str]]:
+        """What keeps a release from working, also with the waiting cases of another one.
+
+        And what is only good to know.
+        """
         query = f"?cases_of={cases_of}" if cases_of else ""
-        found: list[str] = self._manage("GET", version, f"check{query}").json()["problems"]
-        return found
+        found = self._manage("GET", version, f"check{query}").json()
+        return found["problems"], found.get("notes", [])
 
     def record(self, case: str) -> tuple[Release, list[dict[str, Any]]]:
         """What each step of a case wrote, without the redacted fields, and the release it is in."""

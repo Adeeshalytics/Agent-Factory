@@ -20,7 +20,7 @@ from forge.behaviour.run import RunError, run_new, run_old
 from forge.behaviour.scenarios import FOLDER, load_scenarios, read_scenarios
 from forge.behaviour.score import failures, judge, settle, why
 from forge.generate.build import GenerateError, generate
-from forge.generate.contracts import fetch
+from forge.generate.contracts import fetch, fetch_card
 from forge.lock.release import (
     LockError,
     current,
@@ -33,6 +33,7 @@ from forge.lock.release import (
 from forge.plan.check import Plan, compare
 from forge.plan.findings import Verdict
 from forge.spec.load import SpecError, load_spec
+from forge.spec.models import AgentStep
 from runtime.tools import cause
 
 FAILED, BLOCKED, WARNINGS = 1, 2, 3
@@ -112,9 +113,33 @@ def fetch_tools(
     except Exception as error:
         typer.echo(f"cannot list the tools at {url}: {cause(error)}", err=True)
         raise typer.Exit(1) from None
-    path = spec.parent / "tools" / f"{server}.json"
+    _save(spec.parent / "tools" / f"{server}.json", listed)
+
+
+@app.command(name="fetch-card")
+def fetch_card_command(
+    spec: Annotated[Path, typer.Argument(help="Path to agent.yaml")],
+    card: Annotated[str, typer.Argument(help="Name of the other agent in agent.yaml")],
+    url: Annotated[str, typer.Argument(help="Address of the other agent")],
+) -> None:
+    """Save what another agent takes and returns, for generate to build from."""
+    try:
+        normal = load_spec(spec)
+        asked = {step.card for step in normal.steps.values() if isinstance(step, AgentStep)}
+        if card not in asked:
+            raise ValueError(f'no step in {spec} asks an agent called "{card}"')
+        found = fetch_card(url)
+        if found["name"] != card:
+            raise ValueError(f'the agent at {url} is called "{found["name"]}", not "{card}"')
+    except (SpecError, ValueError) as error:
+        typer.echo(str(error), err=True)
+        raise typer.Exit(1) from None
+    _save(spec.parent / "cards" / f"{card}.json", found)
+
+
+def _save(path: Path, contract: dict[str, Any]) -> None:
     path.parent.mkdir(exist_ok=True)
-    text = json.dumps(listed, indent=2, sort_keys=True, ensure_ascii=False) + "\n"
+    text = json.dumps(contract, indent=2, sort_keys=True, ensure_ascii=False) + "\n"
     path.write_text(text, encoding="utf-8", newline="\n")
     typer.echo(f"wrote {path}")
 

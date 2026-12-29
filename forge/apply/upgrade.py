@@ -36,7 +36,7 @@ class Agent(Protocol):
     def current(self) -> Release | None: ...
     def lock(self, version: str) -> Release: ...
     def waiting(self) -> dict[str, dict[str, int]]: ...
-    def problems(self, version: str, cases_of: str | None = None) -> list[str]: ...
+    def check(self, version: str, cases_of: str | None = None) -> tuple[list[str], list[str]]: ...
     def close(self, version: str) -> None: ...
     def open(self, version: str, after: str | None = None, take_cases: bool = False) -> None: ...
 
@@ -104,7 +104,7 @@ def apply(saved: SavedPlan, new: Release, agent: Agent, deployer: Deployer, tell
     if old is not None and old.hash == new.hash:
         # An earlier attempt may have stopped halfway.
         tell(f"{new.title} is already the current release")
-        _check(new, agent)
+        _check(new, agent, tell)
         agent.open(new.spec.version)
         _clean_up(agent, deployer, tell)
         return
@@ -117,7 +117,7 @@ def apply(saved: SavedPlan, new: Release, agent: Agent, deployer: Deployer, tell
     try:
         tell(f"starting {new.title}" + (f" next to {old.spec.version}" if old else ""))
         deployer.start(new)
-        _check(new, agent)
+        _check(new, agent, tell)
         if old and not saved.side_by_side:
             _close(old, new, saved, agent, tell)
         _switch(old, new, saved.side_by_side, agent)
@@ -133,12 +133,16 @@ def apply(saved: SavedPlan, new: Release, agent: Agent, deployer: Deployer, tell
     _clean_up(agent, deployer, tell)
 
 
-def _check(new: Release, agent: Agent, cases_of: Release | None = None) -> None:
+def _check(new: Release, agent: Agent, tell: Tell, cases_of: Release | None = None) -> None:
     """The smoke test: the right release, the tools it was built for, and every waiting case."""
     version = new.spec.version
     if agent.lock(version).hash != new.hash:
         raise ApplyError(f"the address does not lead to {new.title}")
-    if problems := agent.problems(version, cases_of.spec.version if cases_of else None):
+    problems, notes = agent.check(version, cases_of.spec.version if cases_of else None)
+    if not cases_of:
+        for note in notes:
+            tell(f"note: {note}")
+    if problems:
         raise ApplyError("the smoke test failed:\n  " + "\n  ".join(problems))
 
 
@@ -151,7 +155,7 @@ def _close(old: Release, new: Release, saved: SavedPlan, agent: Agent, tell: Tel
     fresh = compare(old, new, waiting)
     if fresh.is_blocked or findings_of(fresh) != saved.findings:
         raise NewPlanNeeded("the waiting cases have changed since the plan was made")
-    _check(new, agent, cases_of=old)
+    _check(new, agent, tell, cases_of=old)
 
 
 def _switch(old: Release | None, new: Release, side_by_side: bool, agent: Agent) -> None:

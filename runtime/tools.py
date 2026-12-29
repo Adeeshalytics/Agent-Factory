@@ -2,11 +2,17 @@
 
 import asyncio
 from functools import partial
-from typing import Any
+from typing import Any, Protocol
 
 from langchain_core.runnables import RunnableConfig
 
 from runtime.tracing import span
+
+
+class Server(Protocol):
+    """An MCP server, another agent, or something that plays one of them in a test."""
+
+    def call(self, tool: str, arguments: dict[str, Any]) -> Any: ...
 
 
 class ToolCallError(RuntimeError):

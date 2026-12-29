@@ -1,0 +1,62 @@
+{
+  "x-generated": "by forge from agent.yaml, spec sha256:9f320ee78762243f57ed74d54a7f9c16b1345e4244a5cbfcd5026c1e46116483, code sha256:c99a4de265ca4cb04a5a270ca4fdabcd56a3aefead702d804432a7c1cf2092a5",
+  "name": "sanctions-check",
+  "description": "Compares the name of a customer with a sanctions list.",
+  "version": "1.0.0",
+  "capabilities": {
+    "streaming": false,
+    "pushNotifications": false,
+    "extensions": [
+      {
+        "uri": "urn:agent-factory:contract:v1",
+        "description": "The data a message must hold, and the data of the artifact",
+        "params": {
+          "input": {
+            "type": "object",
+            "properties": {
+              "customer": {
+                "type": "object"
+              }
+            },
+            "required": [
+              "customer"
+            ],
+            "additionalProperties": false
+          },
+          "output": {
+            "type": "object",
+            "properties": {
+              "sanctions": {
+                "type": "string",
+                "enum": [
+                  "clear",
+                  "match",
+                  "possible"
+                ]
+              }
+            },
+            "required": [
+              "sanctions"
+            ]
+          }
+        }
+      }
+    ]
+  },
+  "defaultInputModes": [
+    "application/json"
+  ],
+  "defaultOutputModes": [
+    "application/json"
+  ],
+  "skills": [
+    {
+      "id": "sanctions-check",
+      "name": "sanctions-check",
+      "description": "Compares the name of a customer with a sanctions list.",
+      "tags": [
+        "case"
+      ]
+    }
+  ]
+}
