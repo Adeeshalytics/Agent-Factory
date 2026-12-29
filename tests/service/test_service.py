@@ -19,8 +19,9 @@ from psycopg_pool import ConnectionPool
 from examples.handwritten.fraud_agent import FakeBank
 from forge.lock.release import read_lock
 from runtime.models import FakeModel
-from runtime.service.app import create_app
-from runtime.service.cases import Cases, Refused
+from runtime.service.app import create_app, result_fields
+from runtime.service.cases import Cases
+from runtime.service.problems import Refused
 from runtime.service.store import Pool
 from tests.agents.releases import BankTools, fixed_rules
 from tests.conftest import DATABASE_URL
@@ -73,18 +74,34 @@ class Running:
             **read_lock(AGENT / "releases" / "1.0.0.lock").model_dump(mode="json"),
         }
         self.graph = build(self.bank, fixed_rules, PostgresSaver(pool))
-        self.cases = Cases(pool, self.graph, agent, version)
+        results = result_fields(self.lock)
+        self.cases = Cases(pool, self.graph, agent, version, None, results)
         self.cases.prepare()
-        self.http = TestClient(create_app(self.cases, FIELDS, {}, self.lock, "secret", ["name"]))
+        app = create_app(self.cases, FIELDS, {}, self.lock, "secret", ["name"])
+        self.http = TestClient(app, headers=TOKEN)
+
+    def work(self) -> None:
+        """What the threads of the service do."""
+        while self.cases.work():
+            pass
+
+    def done(self, accepted: Any) -> Any:
+        """The case after its job, or the refusal."""
+        if accepted.status_code != 202:
+            return accepted
+        self.work()
+        return self.http.get(f"/v1/cases/{accepted.json()['id']}")
 
     def pause(self) -> str:
-        started = self.http.post("/v1/cases", json={"alert_id": "alert-1"})
-        assert started.status_code == 201, started.text
+        started = self.done(self.http.post("/v1/cases", json={"alert_id": "alert-1"}))
         assert started.json()["status"] == "paused"
         return str(started.json()["id"])
 
     def answer(self, case: str, answer: str = "escalate") -> Any:
-        return self.http.post(f"/v1/cases/{case}/decision", json={"answer": answer})
+        return self.done(self.http.post(f"/v1/cases/{case}/decision", json={"answer": answer}))
+
+    def retry(self, case: str) -> Any:
+        return self.done(self.http.post(f"/v1/cases/{case}/retry"))
 
     def admin(self, action: str, **body: Any) -> Any:
         return self.http.post(f"/admin/{action}", json=body, headers=TOKEN)
@@ -138,6 +155,8 @@ def test_a_case_pauses_and_finishes(running: Running) -> None:
     done = running.answer(case).json()
 
     assert (done["status"], done["step"]) == ("finished", None)
+    # What was worked out and done, but nothing about the customer.
+    assert done["result"].keys() == {"case_ref", "decision", "risk"}
     assert running.bank.bank.opened == [{"alert_id": "alert-1", "risk": "medium"}]  # type: ignore[attr-defined]
     assert running.answer(case).status_code == 409
     assert running.answer("nothing").status_code == 404
@@ -159,9 +178,11 @@ def test_a_case_takes_only_what_it_requires(running: Running, given: dict[str, A
 
 
 def test_admin_needs_the_token(running: Running) -> None:
-    for headers in ({}, {"Authorization": "Bearer wrong"}):
+    for headers in ({"Authorization": ""}, {"Authorization": "Bearer wrong"}):
         assert running.http.get("/admin/lock", headers=headers).status_code == 401
         assert running.http.post("/admin/close", headers=headers).status_code == 401
+        # Somebody who found a way past the router.
+        assert running.http.post("/v1/cases", headers=headers, json={}).status_code == 401
     running.pause()
 
 
@@ -210,7 +231,7 @@ def test_a_failed_write_is_retried_with_the_same_key(running: Running) -> None:
     assert (failed["status"], failed["step"]) == ("failed", "open_case")
 
     running.bank.fail = False
-    done = running.http.post(f"/v1/cases/{case}/retry").json()
+    done = running.retry(case).json()
 
     assert done["status"] == "finished"
     assert len(running.bank.keys) == 2
@@ -245,7 +266,7 @@ def test_old_names_carry_paused_cases_and_failed_writes(
     after.cases.open(after="1.0.0", take_cases=True)
 
     assert after.answer(paused).json()["status"] == "finished"
-    assert after.http.post(f"/v1/cases/{failed}/retry").json()["status"] == "finished"
+    assert after.retry(failed).json()["status"] == "finished"
 
     # The bank may have carried out the first attempt, so the retry must not look like a new one.
     assert after.bank.keys[1] == key
@@ -267,7 +288,7 @@ def test_cases_left_running_by_a_dead_process_are_settled(
 
     # The second one has nothing to go on from, so it must not hold up every upgrade.
     assert after.cases.unfinished() == [{"id": case, "status": "paused", "step": "analyst_check"}]
-    assert after.http.post("/v1/cases/never-saved/retry").status_code == 409
+    assert after.retry("never-saved").status_code == 409
 
 
 def test_the_check_names_a_missing_tool_server(running: Running) -> None:
@@ -278,7 +299,6 @@ def test_the_check_names_a_missing_tool_server(running: Running) -> None:
 
 def test_the_record_of_a_case_holds_every_step_but_nothing_redacted(running: Running) -> None:
     case = running.pause()
-    assert running.http.get(f"/admin/cases/{case}/record").status_code == 401
     assert running.http.get("/admin/cases/nope/record", headers=TOKEN).status_code == 404
     running.answer(case)
 

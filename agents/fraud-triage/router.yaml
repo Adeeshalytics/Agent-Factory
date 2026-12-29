@@ -12,7 +12,14 @@ services:
       # {release} becomes the version, with dashes for dots.
       RELEASE_URL: http://${AGENT_PROJECT}-{release}:8000
       DATABASE_URL: ${AGENT_DATABASE_URL:-postgresql://postgres:postgres@postgres:5432/agent}
+      # Between the router and the releases only. Callers and forge sign in.
       ADMIN_TOKEN: ${ADMIN_TOKEN:-local-admin}
+      OAUTH_ISSUER: ${OAUTH_ISSUER:-http://127.0.0.1:58090/realms/agents}
+      OAUTH_KEYS_URL: ${OAUTH_KEYS_URL:-http://keycloak:8080/realms/agents/protocol/openid-connect/certs}
+      OAUTH_AUDIENCE: ${OAUTH_AUDIENCE:-agents}
+      REDIS_URL: ${REDIS_URL:-redis://redis:6379}
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
+      OTEL_EXPORTER_OTLP_HEADERS: ${OTEL_EXPORTER_OTLP_HEADERS:-}
     ports:
       - "127.0.0.1:${AGENT_PORT:-58100}:8000"
     stop_grace_period: 60s

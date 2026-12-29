@@ -1,0 +1,60 @@
+# API of a running agent
+
+Callers use the address of the router, which checks every request before a release sees it.
+
+| Request | Scope | Purpose |
+| --- | --- | --- |
+| `POST /v1/cases` | start | Start a case |
+| `GET /v1/cases/{id}` | start or approve | Status, current step, and the question or the result |
+| `POST /v1/cases/{id}/decision` | approve | Answer the question a case waits at |
+| `POST /v1/cases/{id}/retry` | start | Run the step that failed once more |
+| `POST /v1/cases/{id}/cancel` | start | Stop a case |
+| `GET /admin/cases`, `GET /admin/releases` | admin | What is unfinished, and which releases run |
+| `PUT /admin/callbacks/{client}`, `DELETE ...` | admin | Where a client is told about its cases |
+| `GET /admin/dead-letters`, `POST /admin/dead-letters/{id}/replay` | admin | Failed cases and callbacks |
+
+A `POST` on a case is answered with 202 as soon as its job is saved. The case is `running` until the job is done, then
+`paused`, `failed`, `finished` or `cancelled`.
+
+- **Result:** what the model, your code, people and write tools produced. What read tools returned is left out.
+- **Cancel:** a waiting case stops at once. A running one finishes its current step first, so a write is never cut off.
+
+## Sign-in
+
+Any OAuth2 server that signs access tokens with RS256 will do. The scopes to start and approve are set under `api` in
+`agent.yaml`, and the one for administrators is `agents.admin`. A client that can only start cases sees its own; those
+of others look as if they did not exist.
+
+The router reads `OAUTH_ISSUER`, `OAUTH_AUDIENCE` and `OAUTH_KEYS_URL`. `forge` signs in with `FORGE_TOKEN_URL`,
+`FORGE_CLIENT_ID` and `FORGE_CLIENT_SECRET`. `ADMIN_TOKEN` is only used between the router and the releases; set it to
+a secret of your own.
+
+## Repeated requests
+
+Every `POST` under `/v1` needs an `Idempotency-Key`. The same key with the same request gives the first answer again,
+for a day. With another request it gives 409. A refused request does not use up its key.
+
+## Rate limit
+
+`rate_limit` counts all requests of a client. Above it, the answer is 429 with `Retry-After`. If Redis is down, requests
+pass uncounted.
+
+## Errors
+
+Every error is an [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) problem with a `code` that does not change and a
+`trace_id`.
+
+## Callbacks
+
+A client is told when one of its cases pauses, fails, finishes or is cancelled. The message holds ids and the status, but
+no data of the case.
+
+```text
+Agent-Signature: t=1798474838,v1=<HMAC-SHA256 of "<t>.<body>" with the secret, in hex>
+```
+
+A receiver has to check the signature, refuse a time more than five minutes away, and ignore an event `id` it has seen,
+because a message can arrive twice. The mock bank [does all three](../services/mock-bank/src/main/java/bank/Callbacks.java).
+
+A failed delivery is tried again after 5 seconds, 30 seconds, 2 minutes, 10 minutes and an hour, and then becomes a dead
+letter. Redirects are not followed.

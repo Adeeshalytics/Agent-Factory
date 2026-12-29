@@ -13,6 +13,7 @@ from typer.exceptions import TyperException
 
 from forge.apply.agent import AgentError, RunningAgent
 from forge.apply.compose import Compose, DeployError
+from forge.apply.signin import from_environment
 from forge.apply.upgrade import ApplyError, NewPlanNeeded, SavedPlan, apply, findings_of, locked
 from forge.behaviour.record import copy_case
 from forge.behaviour.run import RunError, run_new, run_old
@@ -35,10 +36,6 @@ from forge.spec.load import SpecError, load_spec
 from runtime.tools import cause
 
 FAILED, BLOCKED, WARNINGS = 1, 2, 3
-
-# The value the demo's compose.yaml falls back to. A real agent sets ADMIN_TOKEN.
-LOCAL_TOKEN = "local-admin"
-Token = Annotated[str, typer.Option(envvar="ADMIN_TOKEN", help="Admin token of the running agent")]
 
 
 class Commands(TyperGroup):
@@ -158,7 +155,6 @@ def plan_command(
     out: Annotated[
         Path | None, typer.Option(help="Save the plan here for forge apply. Needs --url")
     ] = None,
-    token: Token = LOCAL_TOKEN,
     side_by_side: Annotated[
         bool,
         typer.Option("--side-by-side", help="Keep the old release until its cases are finished"),
@@ -179,7 +175,7 @@ def plan_command(
         if url:
             old = None
             if Compose(spec.parent, release.spec.name).is_deployed():
-                agent = RunningAgent(url, token)
+                agent = RunningAgent(url, from_environment())
                 old, everywhere = agent.current(), agent.waiting()
                 waiting = everywhere.get(old.spec.version, {}) if old else None
         else:
@@ -225,7 +221,6 @@ def apply_command(
     accept_warnings: Annotated[
         bool, typer.Option("--accept-warnings", help="Apply a plan that has warnings")
     ] = False,
-    token: Token = LOCAL_TOKEN,
 ) -> None:
     """Switch to the new release, or stay with the running one if anything goes wrong."""
     try:
@@ -236,7 +231,7 @@ def apply_command(
         spec = Path(saved.spec)
         new = locked(spec)
         deployer = Compose(spec.parent, new.spec.name)
-        apply(saved, new, RunningAgent(saved.url, token), deployer, typer.echo)
+        apply(saved, new, RunningAgent(saved.url, from_environment()), deployer, typer.echo)
     except NewPlanNeeded as error:
         typer.echo(f"{error}: run forge plan again", err=True)
         raise typer.Exit(BLOCKED) from None
@@ -250,11 +245,10 @@ def apply_command(
 @app.command()
 def status(
     url: Annotated[str, typer.Argument(help="Address of the running agent")],
-    token: Token = LOCAL_TOKEN,
 ) -> None:
     """Show the releases of a running agent and where their cases wait."""
     try:
-        agent = RunningAgent(url, token)
+        agent = RunningAgent(url, from_environment())
         states, waiting = agent.states(), agent.waiting()
     except AgentError as error:
         typer.echo(str(error), err=True)
@@ -295,7 +289,6 @@ def add_scenario(
     spec: Annotated[Path, typer.Argument(help="Path to agent.yaml")],
     case: Annotated[str, typer.Argument(help="Id of the case that went wrong")],
     url: Annotated[str, typer.Option(help="Address of the running agent")],
-    token: Token = LOCAL_TOKEN,
     name: Annotated[str | None, typer.Option(help="Name of the scenario")] = None,
     critical: Annotated[
         bool, typer.Option("--critical", help="Block every upgrade that fails it")
@@ -313,7 +306,7 @@ def add_scenario(
         taken = {scenario.name for scenario in load_scenarios(spec.parent, release)}
         if path.exists() or name in taken:
             raise RunError(f'there is already a scenario "{name}"')
-        copy = copy_case(*RunningAgent(url, token).record(case), keep or [])
+        copy = copy_case(*RunningAgent(url, from_environment()).record(case), keep or [])
         for field in copy.judged:
             allowed = ", ".join(map(str, release.spec.state[field].values or ["any value"]))
             copy.expect_value(field, typer.prompt(f"What should {field} be? ({allowed})"))

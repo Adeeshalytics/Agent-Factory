@@ -6,13 +6,14 @@ from typing import Any
 
 import httpx
 import pytest
-from fastapi.testclient import TestClient
 from fraud_triage.graph import build_graph
 
-from runtime.service.cases import Refused
+from runtime.service.callbacks import Callbacks
+from runtime.service.problems import Refused
 from runtime.service.router import Releases, create_router
 from runtime.service.store import Pool
-from tests.service.test_service import TOKEN, Running, agent, pool, renamed
+from tests.service.identity import Client, Identity
+from tests.service.test_service import Running, agent, pool, renamed
 
 __all__ = ["agent", "pool"]
 
@@ -32,8 +33,34 @@ class World:
         self.meanwhile: Callable[[], object] | None = None
         self.asked: list[str] = []
         http = httpx.Client(transport=httpx.MockTransport(self._answer))
-        releases = Releases(pool, agent, "http://agent-{release}", http)
-        self.http = TestClient(create_router(releases, "secret"))
+        releases = Releases(pool, agent, "http://agent-{release}", http, "secret")
+        self.identity = Identity()
+        # The receivers of callbacks, and how often each client has asked.
+        self.received: list[httpx.Request] = []
+        self.receiver_says = 204
+        outside = httpx.Client(transport=httpx.MockTransport(self._receive))
+        self.callbacks = Callbacks(pool, agent, outside, delays=(0, 0))
+        self.limits: list[tuple[str, str]] = []
+        self.app = create_router(releases, self.callbacks, self.identity.sign_in(), self)
+        self.http = self.client()
+
+    def client(self, *who: str) -> Client:
+        return Client(self.app, headers=self.identity.headers(*who))
+
+    def take(self, client: str, limit: str) -> None:
+        self.limits.append((client, limit))
+
+    def _receive(self, request: httpx.Request) -> httpx.Response:
+        self.received.append(request)
+        return httpx.Response(self.receiver_says)
+
+    def done(self, accepted: Any) -> Any:
+        """The case after its job, or the refusal."""
+        if accepted.status_code != 202:
+            return accepted
+        for release in list(self.up.values()):
+            release.work()
+        return self.http.get(f"/v1/cases/{accepted.json()['id']}")
 
     def _answer(self, request: httpx.Request) -> httpx.Response:
         if self.meanwhile:
@@ -54,16 +81,16 @@ class World:
         return self.up[version]
 
     def start(self) -> Any:
-        return self.http.post("/v1/cases", json={"alert_id": "alert-1"})
+        return self.done(self.http.post("/v1/cases", json={"alert_id": "alert-1"}))
 
     def answer(self, case: str, answer: str = "escalate") -> Any:
-        return self.http.post(f"/v1/cases/{case}/decision", json={"answer": answer})
+        return self.done(self.http.post(f"/v1/cases/{case}/decision", json={"answer": answer}))
 
     def get(self, case: str) -> Any:
         return self.http.get(f"/v1/cases/{case}").json()
 
     def states(self) -> dict[str, str]:
-        found = self.http.get("/admin/releases", headers=TOKEN).json()["releases"]
+        found = self.http.get("/admin/releases").json()["releases"]
         return {each["release"]: each["state"] for each in found}
 
 
@@ -104,7 +131,7 @@ def test_a_failed_case_keeps_its_release(world: World) -> None:
     assert not old.cases.is_over()
 
     old.bank.fail = False
-    assert world.http.post(f"/v1/cases/{case}/retry").json()["status"] == "finished"
+    assert world.done(world.http.post(f"/v1/cases/{case}/retry")).json()["status"] == "finished"
 
     assert len(set(old.bank.keys)) == 1
     assert old.cases.is_over()
@@ -143,7 +170,8 @@ def test_a_switch_between_finding_and_asking_a_release(world: World, take_cases:
         world.meanwhile = switch
         assert world.start().json()["release"] == "1.0.1"
 
-    assert world.asked == ["1.0.0", "1.0.1"]
+    # The last one is the look at the case after its job.
+    assert world.asked == ["1.0.0", "1.0.1", "1.0.1"]
 
 
 def test_a_handed_over_case_is_not_run_twice(world: World, monkeypatch: Any) -> None:
@@ -151,8 +179,8 @@ def test_a_handed_over_case_is_not_run_twice(world: World, monkeypatch: Any) -> 
     old, new = world.up["1.0.0"], world.add("1.0.1")
     settle = old.cases._settle
 
-    def settle_and_switch(case: str) -> None:
-        settle(case)
+    def settle_and_switch(case: str, reason: str | None) -> None:
+        settle(case, reason)
         old.cases.close()
         new.cases.open(after="1.0.0", take_cases=True)
 
@@ -161,8 +189,8 @@ def test_a_handed_over_case_is_not_run_twice(world: World, monkeypatch: Any) -> 
 
     started = world.start()
 
-    assert (started.status_code, started.json()["status"]) == (201, "paused")
-    assert world.asked == ["1.0.0"]
+    assert (started.json()["status"], started.json()["release"]) == ("paused", "1.0.1")
+    assert world.asked == ["1.0.0", "1.0.1"]
 
 
 def test_a_release_leaves_the_cases_of_another_alone(world: World, pool: Pool, agent: str) -> None:
@@ -234,11 +262,9 @@ def test_admin_calls_reach_the_release_they_name(world: World) -> None:
     url = "/admin/releases/{}/{}"
     get = world.http.get
 
-    assert get(url.format("1.0.0", "lock")).status_code == 401
-    assert get("/admin/cases").status_code == 401
-    assert get(url.format("9.9.9", "lock"), headers=TOKEN).status_code == 404
-    assert get(url.format("1.0.0", "cases"), headers=TOKEN).status_code == 404
-    check = get(url.format("2.0.0", "check?cases_of=1.0.0"), headers=TOKEN).json()["problems"]
+    assert get(url.format("9.9.9", "lock")).status_code == 404
+    assert get(url.format("1.0.0", "cases")).status_code == 404
+    check = get(url.format("2.0.0", "check?cases_of=1.0.0")).json()["problems"]
     assert any(case in problem for problem in check)
-    [waiting] = get("/admin/cases?status=paused", headers=TOKEN).json()["cases"]
+    [waiting] = get("/admin/cases?status=paused").json()["cases"]
     assert (waiting["id"], waiting["release"]) == (case, "1.0.0")

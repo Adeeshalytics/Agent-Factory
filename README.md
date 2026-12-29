@@ -19,6 +19,7 @@ Early. What exists today:
   to the old one and only then switches. One test upgrades an agent in Docker while 12 cases wait.
 - A router that sends each case to the release recorded on it. A change that would lose paused cases can run side by
   side with the old release, which finishes its own cases and shuts down.
+- An [API](docs/api.md) with OAuth2 sign-in, background jobs, idempotency keys, rate limits and signed callbacks.
 - Scenarios that run on both releases before an upgrade. A worse prompt is blocked if a critical scenario fails or the
   pass rate falls too far. Any case of a running agent can be turned into a new scenario.
 - OpenTelemetry traces of every step, with names and case ids but no data of the case.
@@ -27,9 +28,9 @@ Early. What exists today:
   [measured results](docs/langgraph-resume-behaviour.md) show which changes strand a case.
 
 The demo uses a stand-in for the language model that follows a few phrases of the prompt. It shows that the check works,
-not that the prompt is good, and no real model has been measured yet. The service has no sign-in for callers and runs
-as a single process per release. The generator refuses `context` and `agent` steps for now, and the limits under `guardrails` and
-`api` are not enforced; `redact` is.
+not that the prompt is good, and no real model has been measured yet. Each release runs as a single process: after a crash, its
+jobs go on when it is started again. The generator refuses `context` and `agent` steps for now, and the limits under
+`guardrails` are not enforced; `redact` is.
 
 ## Check a spec
 
@@ -125,11 +126,17 @@ uv run forge plan agents/fraud-triage/agent.yaml --url http://127.0.0.1:58100 --
 uv run forge apply plan.json
 ```
 
-Start a case and answer it:
+Start a case as the bank and answer it as the analyst. Both are clients of the local Keycloak, which has demo secrets:
 
 ```sh
-curl -X POST http://127.0.0.1:58100/v1/cases -H "Content-Type: application/json" -d '{"alert_id": "alert-1"}'
-curl -X POST http://127.0.0.1:58100/v1/cases/<id>/decision -H "Content-Type: application/json" -d '{"answer": "escalate"}'
+token() { curl -s -u "$1:local-$1" -d grant_type=client_credentials \
+  http://127.0.0.1:58090/realms/agents/protocol/openid-connect/token | sed 's/.*"access_token":"\([^"]*\)".*/\1/'; }
+
+curl -X POST http://127.0.0.1:58100/v1/cases -H "Authorization: Bearer $(token bank)" \
+  -H "Idempotency-Key: first" -H "Content-Type: application/json" -d '{"alert_id": "alert-1"}'
+curl -X POST http://127.0.0.1:58100/v1/cases/<id>/decision -H "Authorization: Bearer $(token analyst)" \
+  -H "Idempotency-Key: second" -H "Content-Type: application/json" -d '{"answer": "escalate"}'
+curl http://127.0.0.1:58100/v1/cases/<id> -H "Authorization: Bearer $(token analyst)"
 ```
 
 After a change, raise the version, then run `generate`, `lock`, `plan` and `apply`. A renamed step is declared like
@@ -170,5 +177,5 @@ docker compose up -d --build --wait
 uv run pytest
 ```
 
-PostgreSQL listens on port 55432, the MCP server on 58001 and the mock bank on 58080. Set `DATABASE_URL` to use
+PostgreSQL listens on port 55432, Redis on 56379, the MCP server on 58001, the mock bank on 58080 and Keycloak on 58090. Set `DATABASE_URL` to use
 another database.

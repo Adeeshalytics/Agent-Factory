@@ -7,6 +7,7 @@ from typing import Any
 
 import httpx
 
+from forge.apply.signin import ClientSignIn, SignInError
 from forge.lock.release import Release, parse_lock
 
 
@@ -21,11 +22,10 @@ class AgentRefused(AgentError):
 class RunningAgent:
     """An agent behind its router."""
 
-    def __init__(self, url: str, token: str) -> None:
+    def __init__(self, url: str, sign_in: ClientSignIn) -> None:
         # Closing waits up to a minute for the work under way.
-        self._http = httpx.Client(
-            base_url=url, headers={"Authorization": f"Bearer {token}"}, timeout=90
-        )
+        self._http = httpx.Client(base_url=url, timeout=90)
+        self._sign_in = sign_in
         self.url = url
 
     def states(self) -> dict[str, str]:
@@ -76,7 +76,10 @@ class RunningAgent:
 
     def _send(self, method: str, path: str, body: Any = None) -> httpx.Response:
         try:
-            response = self._http.request(method, path, json=body)
+            headers = {"Authorization": f"Bearer {self._sign_in.token()}"}
+            response = self._http.request(method, path, json=body, headers=headers)
+        except SignInError as error:
+            raise AgentRefused(str(error)) from error
         except httpx.HTTPError as error:
             raise AgentError(f"no answer from the agent at {self.url}: {error}") from error
         if response.is_error:
