@@ -52,7 +52,7 @@ def die_and_go_on(moment: int) -> tuple[str, dict[str, Any]]:
         other._pool.close()
 
 
-def test_a_worker_can_die_at_any_moment() -> None:
+def test_a_worker_can_die_at_any_moment(checkpoint_tables: None) -> None:
     before = references()
     moments = itertools.count(1)
     found: list[tuple[str, dict[str, Any]]] = []
