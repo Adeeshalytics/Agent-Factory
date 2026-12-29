@@ -39,6 +39,7 @@ class World:
         self.state = dict.fromkeys(self.up, "open")
         self.cases = {"analyst_check": 12}
         self.found: list[str] = []
+        self.notes: list[str] = []
         self.fails = fails
         self.did: list[str] = []
 
@@ -61,9 +62,9 @@ class World:
     def waiting(self) -> dict[str, dict[str, int]]:
         return {"1.0.0": self.cases}
 
-    def problems(self, version: str, cases_of: str | None = None) -> list[str]:
+    def check(self, version: str, cases_of: str | None = None) -> tuple[list[str], list[str]]:
         self._do("check_cases" if cases_of else "check")
-        return self.found
+        return self.found, self.notes
 
     def close(self, version: str) -> None:
         self.state[version] = "closed"

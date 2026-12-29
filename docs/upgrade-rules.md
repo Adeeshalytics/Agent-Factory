@@ -49,11 +49,16 @@ A tool server is shared by both releases, so a change must also suit the old one
 | Description changed | Behaviour |
 | New optional input, new result | Safe; behaviour if the agent starts to use it |
 
+## Other agents
+
+A changed card is judged like a changed tool: new required input or lost result breaking, new optional input safe.
+
 ## Everything else
 
 | Change | Verdict |
 | --- | --- |
 | API scope changed | Breaking |
+| A result that callers get is removed, or may now be missing | Breaking |
 | Lower limits, looser limits for the behaviour check, field no longer redacted, feature changed or removed, package version changed | Warning |
 | Prompt, model, custom code, generator or runtime changed | Behaviour |
 
@@ -116,7 +121,7 @@ recorded on the case. The new release starts next to the old one, which goes on 
 | --- | --- | --- | --- |
 | 1 | Check that both releases are the ones in the plan, and build the image | The same | Nothing has changed |
 | 2 | Start the new release | The same | The new release is removed |
-| 3 | Smoke test: right release, tools as locked | The same | The new release is removed |
+| 3 | Smoke test: right release, tools and other agents as locked. An agent that does not answer is only a note | The same | The new release is removed |
 | 4 | Close the old release: new cases and answers get a 503 | Nothing closes | The old one opens again |
 | 5 | Count, judge and look up the waiting cases again | Not needed | The old one opens again |
 | 6 | Hand over the waiting cases and open the new release, in one transaction | Open the new release; the old one keeps its cases | Run `forge apply` again |

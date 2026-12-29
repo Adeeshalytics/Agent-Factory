@@ -17,9 +17,11 @@ from psycopg.rows import DictRow, dict_row
 from psycopg_pool import ConnectionPool
 
 from examples.handwritten.fraud_agent import FakeBank
-from forge.lock.release import read_lock
+from forge.lock.release import current
 from runtime.models import FakeModel
-from runtime.service.app import create_app, result_fields
+from runtime.results import result_fields
+from runtime.service.__main__ import about
+from runtime.service.app import create_app
 from runtime.service.cases import Cases
 from runtime.service.leases import LeasedSaver
 from runtime.service.problems import Refused
@@ -78,13 +80,15 @@ class Running:
         self.version = version
         self.lock: dict[str, Any] = {
             "hash": "sha256:1",
-            **read_lock(AGENT / "releases" / "1.0.0.lock").model_dump(mode="json"),
+            **current(AGENT / "agent.yaml").model_dump(mode="json"),
         }
         self.graph = build(self.bank, fixed_rules, LeasedSaver(pool))
         results = result_fields(self.lock)
         self.cases = Cases(pool, self.graph, agent, version, None, results)
         self.cases.prepare()
-        app = create_app(self.cases, FIELDS, {}, self.lock, "secret", ["name"])
+        app = create_app(
+            self.cases, FIELDS, {}, self.lock, "secret", ["name"], about=about("fraud_triage")
+        )
         self.http = TestClient(app, headers=TOKEN)
 
     def work(self) -> None:
@@ -146,9 +150,11 @@ def renamed(tools: Any, model: FakeModel, saver: PostgresSaver, *, moves: bool) 
         routes: dict[Any, str] = {"clear": END, "escalate": file}
         graph.add_conditional_edges(review, nodes.after_analyst_check, routes)
     graph.add_node("gather_context", nodes.gather_context)
+    graph.add_node("check_sanctions", nodes.check_sanctions)
     graph.add_node("assess", nodes.assess)
     graph.add_edge(START, "gather_context")
-    graph.add_edge("gather_context", "assess")
+    graph.add_edge("gather_context", "check_sanctions")
+    graph.add_edge("check_sanctions", "assess")
     graph.add_edge("assess", "human_review")
     return graph.compile(checkpointer=saver)
 
@@ -157,13 +163,14 @@ def test_a_case_pauses_and_finishes(running: Running) -> None:
     case = running.pause()
     waiting = running.http.get(f"/v1/cases/{case}").json()
     assert waiting["step"] == "analyst_check"
-    assert waiting["question"] == {"alert_id": "alert-1", "risk": "medium"}
+    known = {"alert_id": "alert-1", "risk": "medium", "sanctions": "clear"}
+    assert waiting["question"] == {**known, "missing": []}
 
     done = running.answer(case).json()
 
     assert (done["status"], done["step"]) == ("finished", None)
     # What was worked out and done, but nothing about the customer.
-    assert done["result"].keys() == {"case_ref", "decision", "risk"}
+    assert done["result"].keys() == {"case_ref", "decision", "risk", "sanctions"}
     assert running.bank.bank.opened == [{"alert_id": "alert-1", "risk": "medium"}]  # type: ignore[attr-defined]
     assert running.answer(case).status_code == 409
     assert running.answer("nothing").status_code == 404
@@ -301,7 +308,10 @@ def test_cases_left_running_by_a_dead_process_are_settled(
 def test_the_check_names_a_missing_tool_server(running: Running) -> None:
     problems = running.http.get("/admin/check", headers=TOKEN).json()["problems"]
 
-    assert problems == ['no address is set for the tool server "bank"']
+    assert problems == [
+        'no address is set for the tool server "bank"',
+        'no address is set for the agent "sanctions-check"',
+    ]
 
 
 def test_the_record_of_a_case_holds_every_step_but_nothing_redacted(running: Running) -> None:
@@ -312,7 +322,8 @@ def test_the_record_of_a_case_holds_every_step_but_nothing_redacted(running: Run
     record = running.http.get(f"/admin/cases/{case}/record", headers=TOKEN).json()
 
     wrote = {each["step"]: each["wrote"] for each in record["steps"]}
-    assert list(wrote) == ["__start__", "gather_context", "assess", "analyst_check", "open_case"]
+    steps = ["gather_context", "check_sanctions", "assess", "analyst_check", "open_case"]
+    assert list(wrote) == ["__start__", *steps]
     assert wrote["__start__"] == {"alert_id": "alert-1"}
     assert wrote["analyst_check"] == {"decision": "escalate"}
     assert "id" in wrote["gather_context"]["customer"]

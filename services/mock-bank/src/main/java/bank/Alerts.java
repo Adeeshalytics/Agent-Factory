@@ -28,7 +28,12 @@ class Alerts {
                     "alert-3",
                     new Alert(
                             new Customer("customer-3", "Third Sample"),
-                            List.of(new Transaction(12.5, false, "Lunch"))));
+                            List.of(new Transaction(12.5, false, "Lunch"))),
+                    // Nothing unusual, but the customer is on the made-up sanctions list.
+                    "alert-4",
+                    new Alert(
+                            new Customer("customer-4", "Viktor Example"),
+                            List.of(new Transaction(20, false, "Books"))));
 
     Optional<Alert> find(String id) {
         return Optional.ofNullable(alerts.get(id));

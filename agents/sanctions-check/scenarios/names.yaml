@@ -1,0 +1,56 @@
+scenarios:
+  - name: on-the-list
+    critical: true
+    given: {customer: {id: c-1, name: Viktor Example}}
+    tools:
+      search_list: {entries: [{reference: L-001, name: Viktor Example, also_known_as: []}]}
+    expect: {values: {sanctions: match}, calls: [search_list], asks: false}
+
+  - name: other-order-case-and-accents
+    critical: true
+    given: {customer: {id: c-2, name: "MUSTER, Jose"}}
+    tools:
+      search_list: {entries: [{reference: L-003, name: José Muster, also_known_as: []}]}
+    expect: {values: {sanctions: match}}
+
+  - name: under-another-name
+    critical: true
+    given: {customer: {id: c-3, name: Zora Marie Placeholder}}
+    tools:
+      search_list:
+        entries:
+          - {reference: L-002, name: Zora Placeholder, also_known_as: [Zora Marie Placeholder]}
+    expect: {values: {sanctions: match}}
+
+  - name: misspelt
+    critical: true
+    given: {customer: {id: c-4, name: Victor Exampel}}
+    tools:
+      search_list: {entries: [{reference: L-001, name: Viktor Example, also_known_as: []}]}
+    expect: {values: {sanctions: possible}}
+
+  - name: one-more-middle-name
+    critical: true
+    given: {customer: {id: c-5, name: Viktor Ivan Example}}
+    tools:
+      search_list: {entries: [{reference: L-001, name: Viktor Example, also_known_as: []}]}
+    expect: {values: {sanctions: possible}}
+
+  - name: no-name-is-never-cleared
+    critical: true
+    given: {customer: {id: c-6}}
+    tools:
+      search_list: {entries: []}
+    expect: {values: {sanctions: possible}}
+
+  - name: somebody-else
+    given: {customer: {id: c-7, name: Sample Customer}}
+    tools:
+      search_list: {entries: []}
+    expect: {values: {sanctions: clear}}
+
+  - name: only-the-first-name-is-the-same
+    given: {customer: {id: c-8, name: Zora Neumann}}
+    tools:
+      search_list: {entries: [{reference: L-002, name: Zora Placeholder, also_known_as: []}]}
+    expect: {values: {sanctions: clear}}

@@ -11,12 +11,12 @@ from importlib.metadata import version
 from pathlib import Path
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, JsonValue, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, JsonValue, ValidationError
 
 import forge
 import runtime
 from forge.generate.build import Design, design, outdated
-from forge.generate.contracts import Contract, contract_of
+from forge.generate.contracts import Contract, contracts_of
 from forge.spec.models import Version
 from forge.spec.normal import NormalSpec
 
@@ -46,6 +46,9 @@ class Release(BaseModel):
     spec: NormalSpec
     # As the servers described them.
     tools: dict[str, dict[str, JsonValue]]
+    # What the other agents it asks take and give back, as their cards said. Left out if there are
+    # none, so that a hash made before this existed still holds.
+    agents: dict[str, dict[str, JsonValue]] = Field(default={}, exclude_if=lambda value: not value)
     # SHA-256 of each feature definition. Empty until there is a context store.
     features: dict[str, str] = {}
     # SHA-256 of the generator, the runtime library and every file in extensions/.
@@ -54,7 +57,7 @@ class Release(BaseModel):
 
     @cached_property
     def contracts(self) -> dict[str, Contract]:
-        return {name: contract_of(tool) for name, tool in self.tools.items()}
+        return contracts_of(self.tools, self.agents)
 
     @property
     def title(self) -> str:
@@ -155,11 +158,13 @@ def _release(agent: Design) -> Release:
     }
     own = agent.folder / "extensions"
     code |= {f"extensions/{name}": _hash_bytes(text) for name, text in _files(own)}
+    more = ["a2a-sdk"] if agent.cards else []
     return Release(
         spec=agent.spec,
         tools=agent.tools,
+        agents=agent.cards,
         code=code,
-        packages={name: version(name) for name in PACKAGES},
+        packages={name: version(name) for name in [*PACKAGES, *more]},
     )
 
 

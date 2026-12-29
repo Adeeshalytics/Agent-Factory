@@ -197,6 +197,8 @@ class AgentSpec(Part):
     api_version: Literal["agent/v1"] = Field(alias="apiVersion")
     name: Slug
     version: Version
+    # What the agent does, for whoever finds its card.
+    description: Text | None = None
     model: Model
     state: dict[Identifier, StateField] = Field(min_length=1)
     tools: list[Tool] = []

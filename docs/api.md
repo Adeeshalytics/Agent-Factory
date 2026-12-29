@@ -16,8 +16,43 @@ Callers use the address of the router, which checks every request before a relea
 A `POST` on a case is answered with 202 as soon as its job is saved. The case is `running` until the job is done, then
 `paused`, `failed`, `finished` or `cancelled`.
 
-- **Result:** what the model, your code, people and write tools produced. What read tools returned is left out.
+- **Result:** what the model, your code, people, other agents and write tools produced. What read tools returned is left out.
 - **Cancel:** a waiting case stops at once. A running one finishes its current step first, so a write is never cut off.
+
+The exact fields are in the OpenAPI file at `/openapi.json`. The clients in `agents/<name>/sdk` are generated from it.
+They sign in, repeat a request that got no answer with the same key, and wait for a case:
+
+```python
+from fraud_triage_client import Client, SignIn
+
+bank = Client("http://127.0.0.1:58100", SignIn(token_url, "bank", secret))
+case = bank.wait(bank.start({"alert_id": "alert-4"})["id"])
+```
+
+## Other agents
+
+| Address | Sign-in | Purpose |
+| --- | --- | --- |
+| `/.well-known/agent-card.json` | No | The [agent card](https://a2a-protocol.org): what the agent does, takes and returns |
+| `/a2a` | Yes | A2A 1.0 over JSON-RPC. A task is a case |
+| `/mcp` | Yes | MCP with the tools `start_case`, `get_case` and `cancel_case` |
+
+Sign-in, scopes, rate limit and idempotency keys work as above. In A2A the key is the message id.
+
+- **No approving:** a question is shown to other agents, but only `POST /v1/cases/{id}/decision` answers it.
+- **Contract:** the card has no field for exact inputs and results. They are in its extension
+  `urn:agent-factory:contract:v1`, which `forge fetch-card` needs.
+- **Left out:** streaming, push notifications and listing tasks.
+- **Address:** behind a proxy that changes the host or ends TLS, set `PUBLIC_URL`, or the card names the wrong one.
+
+An agent that asks another one finds it through `AGENT_SERVERS` and signs in with `OAUTH_TOKEN_URL`, `OAUTH_CLIENT` and
+`OAUTH_CLIENT_SECRET`. It tries three times and waits 30 seconds at most, all in all. After that:
+
+- The case goes on with the fields of that agent empty.
+- Every later question names the agent under `missing`.
+- A task that is still running, or waits for a person, is cancelled.
+
+The same happens if the answer does not match the card, or the other agent's case fails.
 
 ## When a worker dies
 
@@ -35,7 +70,8 @@ Any OAuth2 server that signs access tokens with RS256 will do. The scopes to sta
 `agent.yaml`, and the one for administrators is `agents.admin`. A client that can only start cases sees its own; those
 of others look as if they did not exist.
 
-The router reads `OAUTH_ISSUER`, `OAUTH_AUDIENCE` and `OAUTH_KEYS_URL`. `forge` signs in with `FORGE_TOKEN_URL`,
+The router reads `OAUTH_ISSUER`, `OAUTH_AUDIENCE` and `OAUTH_KEYS_URL`. Each agent has an audience of its own, so a
+token for one is refused by the other. `forge` signs in with `FORGE_TOKEN_URL`,
 `FORGE_CLIENT_ID` and `FORGE_CLIENT_SECRET`. `ADMIN_TOKEN` is only used between the router and the releases; set it to
 a secret of your own.
 

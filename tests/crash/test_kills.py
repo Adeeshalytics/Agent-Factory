@@ -52,7 +52,7 @@ def die_and_go_on(moment: int) -> tuple[str, dict[str, Any]]:
         other._pool.close()
 
 
-def test_a_worker_can_die_at_any_moment() -> None:
+def test_a_worker_can_die_at_any_moment(checkpoint_tables: None) -> None:
     before = references()
     moments = itertools.count(1)
     found: list[tuple[str, dict[str, Any]]] = []
@@ -63,7 +63,7 @@ def test_a_worker_can_die_at_any_moment() -> None:
 
     places = Counter(where for where, _ in found)
     print(places)
-    for tool in ("get_customer", "get_transactions", "open_case"):
+    for tool in ("get_customer", "get_transactions", "ask_sanctions_check", "open_case"):
         assert (places[f"before {tool}"], places[f"after {tool}"]) == (1, 1)
     assert places["after saving a checkpoint"] >= 6
     assert places["after the last change, not committed"] == places["after the last change"] == 2

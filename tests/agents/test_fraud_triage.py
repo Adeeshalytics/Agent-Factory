@@ -26,7 +26,10 @@ def test_pauses_for_the_analyst_before_opening_a_case(
     result = graph.invoke({"alert_id": "alert-1"}, config)
 
     assert graph.get_state(config).next == ("analyst_check",)
-    assert result["__interrupt__"][0].value == {"alert_id": "alert-1", "risk": "medium"}
+    shown = result["__interrupt__"][0].value
+    # The agent written by hand asks nobody about sanctions.
+    assert (shown.pop("sanctions", "clear"), shown.pop("missing", [])) == ("clear", [])
+    assert shown == {"alert_id": "alert-1", "risk": "medium"}
     assert bank.opened == []
 
 
@@ -94,6 +97,5 @@ def test_a_case_paused_on_one_agent_finishes_on_the_other(
 )
 def test_risk_scoring(transactions: list[Transaction], expected: str) -> None:
     assert score_risk(transactions) == expected
-    assert ANSWERS["assess"](PROMPTS["assess"], {"transactions": transactions}) == {
-        "risk": expected
-    }
+    known = {"transactions": transactions, "sanctions": "clear"}
+    assert ANSWERS["assess"](PROMPTS["assess"], known) == {"risk": expected}

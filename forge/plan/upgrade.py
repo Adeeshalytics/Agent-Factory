@@ -5,9 +5,9 @@ from dataclasses import dataclass
 from functools import cached_property
 from typing import Any
 
-from forge.generate.contracts import KEY
+from forge.generate.contracts import KEY, called
 from forge.lock.release import Release
-from forge.spec.models import END, ApprovalStep, CodeStep, LlmStep, Step, ToolsStep
+from forge.spec.models import END, ApprovalStep, CodeStep, LlmStep, Step
 
 
 @dataclass(frozen=True)
@@ -90,8 +90,8 @@ def _use(release: Release, field: str, step_names: Mapping[str, str]) -> Any:
     spec = release.spec
     sets, reads = set(), set()
     for name, step in spec.steps.items():
-        if isinstance(step, ToolsStep):
-            for tool in step.use:
+        if calls := called(step):
+            for tool in calls:
                 contract = release.contracts[tool]
                 if field in contract.outputs:
                     sets.add((step_names.get(name, name), tool))

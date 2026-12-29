@@ -38,10 +38,11 @@ def test_every_step_is_recorded_and_a_pause_is_no_error(spans: InMemorySpanExpor
 
     names = [span.name for span in spans.get_finished_spans()]
     asked = "step analyst_check"
-    assert names == ["step gather_context", "step assess", asked, asked, "step open_case"]
+    before = ["step gather_context", "step check_sanctions", "step assess"]
+    assert names == [*before, asked, asked, "step open_case"]
     assert {span.status.status_code for span in spans.get_finished_spans()} == {StatusCode.UNSET}
     assert [bool(span.attributes) for span in spans.get_finished_spans()] == [
-        False, False, True, False, False,
+        False, False, False, True, False, False,
     ]  # fmt: skip
 
 

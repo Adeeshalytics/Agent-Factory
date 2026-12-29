@@ -15,7 +15,7 @@ from langgraph.types import Command
 
 from forge.generate.contracts import fetch
 from runtime.tools import McpServer, ToolCallError
-from tests.agents.releases import fixed_rules
+from tests.agents.releases import Clears, fixed_rules
 
 BANK_URL = os.environ.get("BANK_URL", "http://127.0.0.1:58080")
 BANK_TOOLS_URL = os.environ.get("BANK_TOOLS_URL", "http://127.0.0.1:58001/mcp")
@@ -29,11 +29,20 @@ def cases() -> list[Any]:
 def test_an_escalated_alert_becomes_a_case_at_the_bank(
     saver: PostgresSaver, config: RunnableConfig
 ) -> None:
-    graph = build_graph(McpTools({"bank": McpServer(BANK_TOOLS_URL)}), fixed_rules, saver)
+    graph = build_graph(
+        McpTools({"bank": McpServer(BANK_TOOLS_URL), "sanctions-check": Clears()}),
+        fixed_rules,
+        saver,
+    )
     before = cases()
 
     paused = graph.invoke({"alert_id": "alert-2"}, config)
-    assert paused["__interrupt__"][0].value == {"alert_id": "alert-2", "risk": "high"}
+    assert paused["__interrupt__"][0].value == {
+        "alert_id": "alert-2",
+        "risk": "high",
+        "sanctions": "clear",
+        "missing": [],
+    }
     assert cases() == before
     done = graph.invoke(Command(resume="escalate"), config)
 

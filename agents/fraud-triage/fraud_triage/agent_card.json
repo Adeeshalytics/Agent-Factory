@@ -1,0 +1,88 @@
+{
+  "x-generated": "by forge from agent.yaml, spec sha256:d73c059fd702b621b1ad71d37caa87dfe00f65e5ae98ee9ee8070cafc5ed415f, code sha256:8e57087ef25b3057ee1251c53e498978d3adf120fdbfdbced1464d200be0057b",
+  "name": "fraud-triage",
+  "description": "Rates the risk of a fraud alert and opens a case at the bank if an analyst agrees.",
+  "version": "2.1.0",
+  "capabilities": {
+    "streaming": false,
+    "pushNotifications": false,
+    "extensions": [
+      {
+        "uri": "urn:agent-factory:contract:v1",
+        "description": "The data a message must hold, and the data of the artifact",
+        "params": {
+          "input": {
+            "type": "object",
+            "properties": {
+              "alert_id": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "alert_id"
+            ],
+            "additionalProperties": false
+          },
+          "output": {
+            "type": "object",
+            "properties": {
+              "case_ref": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "decision": {
+                "type": "string",
+                "enum": [
+                  "clear",
+                  "escalate"
+                ]
+              },
+              "risk": {
+                "type": "string",
+                "enum": [
+                  "high",
+                  "low",
+                  "medium"
+                ]
+              },
+              "sanctions": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "enum": [
+                  "clear",
+                  "match",
+                  "possible",
+                  null
+                ]
+              }
+            },
+            "required": [
+              "decision",
+              "risk"
+            ]
+          }
+        }
+      }
+    ]
+  },
+  "defaultInputModes": [
+    "application/json"
+  ],
+  "defaultOutputModes": [
+    "application/json"
+  ],
+  "skills": [
+    {
+      "id": "fraud-triage",
+      "name": "fraud-triage",
+      "description": "Rates the risk of a fraud alert and opens a case at the bank if an analyst agrees.",
+      "tags": [
+        "case"
+      ]
+    }
+  ]
+}

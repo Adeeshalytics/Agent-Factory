@@ -21,7 +21,7 @@ from runtime.service.cases import Asked, Cases
 from runtime.service.leases import LeasedSaver
 from runtime.service.store import Pool, open_pool
 from runtime.tools import McpServer
-from tests.agents.releases import fixed_rules
+from tests.agents.releases import Clears, fixed_rules
 from tests.agents.test_through_the_bank import BANK_TOOLS_URL
 from tests.conftest import DATABASE_URL
 
@@ -51,7 +51,7 @@ class Moments:
 
 class Tools(McpTools):
     def __init__(self, moments: Moments, delay: float) -> None:
-        super().__init__({"bank": McpServer(BANK_TOOLS_URL)})
+        super().__init__({"bank": McpServer(BANK_TOOLS_URL), "sanctions-check": Clears()})
         self._moments = moments
         self._delay = delay
 
@@ -67,6 +67,9 @@ class Tools(McpTools):
 
     def get_transactions(self, **given: Any) -> Any:
         return self._slowly("get_transactions", super().get_transactions, given)
+
+    def ask_sanctions_check(self, **given: Any) -> Any:
+        return self._slowly("ask_sanctions_check", super().ask_sanctions_check, given)
 
     def open_case(self, **given: Any) -> Any:
         return self._slowly("open_case", super().open_case, given)

@@ -44,6 +44,15 @@ class Nodes:
 {% endif %}
 {% endfor %}
         return new
+{% elif step.type == "agent" %}
+{% set call = calls[step.id][0] %}
+    @_step
+    def {{ step.id }}(self, state: State, config: RunnableConfig) -> Any:
+        # Empty if the other agent does not answer. The case goes on and says so.
+        answer = self._tools.{{ call.tool }}(
+{%- for input in call.inputs %}{{ input.name }}={{ read(input) }}, {% endfor %}{{ key }}=call_key(config, 1))
+        return FIELDS.from_agent({{ step.card | literal }}, answer{{ names(call.promised) }}
+{%- if call.maybe %}, optional=({% for name in call.maybe %}{{ name | literal }}, {% endfor %}){% endif %})
 {% elif step.type == "llm" %}
     @_step
     def {{ step.id }}(self, state: State) -> Any:
@@ -64,9 +73,12 @@ class Nodes:
     def {{ step.id }}(self, state: State) -> State:
         # Runs again from the top on resume, so nothing may be written here.
 {% if step.id in shown %}
-        shown = { {%- for input in shown[step.id] %}{{ input.name | literal }}: {{ read(input) }}, {% endfor %} }
+        shown{% if step.id in missing %}: dict[str, Any]{% endif %} = { {%- for input in shown[step.id] %}{{ input.name | literal }}: {{ read(input) }}, {% endfor %} }
 {% else %}
         shown = FIELDS.known(state)
+{% endif %}
+{% if step.id in missing %}
+        shown["missing"] = FIELDS.missing(state, {{ missing[step.id] | literal }})
 {% endif %}
         # LangGraph refuses any other answer, and the case keeps waiting.
         allowed: Any = {{ state_types[step.output[0]] }}

@@ -10,9 +10,11 @@ from typing import Any
 
 from jinja2 import Environment, PackageLoader, StrictUndefined
 
+from forge.generate import sdk
+from forge.generate.api import agent_card, openapi
 from forge.generate.bind import Bound, in_order
-from forge.generate.contracts import KEY, Contract, Kind, kind_of_field
-from forge.spec.models import END, ApprovalStep, CodeStep, LlmStep, ToolsStep
+from forge.generate.contracts import KEY, Contract, Kind, ask, kind_of_field
+from forge.spec.models import END, AgentStep, ApprovalStep, CodeStep, LlmStep, ToolsStep
 from forge.spec.normal import NormalSpec
 
 FILES = (
@@ -26,6 +28,9 @@ FILES = (
     "tools.py",
 )
 
+# Next to the package: what other programs need to call the agent.
+SDK = "sdk"
+
 PYTHON_TYPES = {
     "string": "str",
     "integer": "int",
@@ -38,8 +43,13 @@ SAMPLES = {"string": "sample", "integer": 1, "number": 1.5, "boolean": True, "ob
 
 
 def render(
-    spec: NormalSpec, prompts: dict[str, str], contracts: dict[str, Contract], bound: Bound
+    spec: NormalSpec,
+    prompts: dict[str, str],
+    contracts: dict[str, Contract],
+    bound: Bound,
+    results: list[str],
 ) -> dict[str, str]:
+    """Every file by its path next to agent.yaml."""
     environment = Environment(
         loader=PackageLoader("forge.generate"),
         undefined=StrictUndefined,
@@ -49,6 +59,7 @@ def render(
         autoescape=False,
     )
     environment.filters |= {"literal": literal, "text_block": text_block, "camel": camel}
+    environment.filters |= {"python_type": sdk.python_type, "typescript_type": sdk.typescript_type}
     steps = in_order(spec)
     state = {name: spec.state[name] for name in sorted(spec.state)}
     samples = {name: sample(kind_of_field(field)) for name, field in state.items()}
@@ -64,13 +75,31 @@ def render(
         "calls": bound.calls,
         "shown": bound.shown,
         "tools": [_tool(name, spec, contracts[name], samples) for name in sorted(contracts)],
+        "missing": bound.missing,
         "writes": sorted(name for name, tool in spec.tools.items() if tool.access == "write"),
         "prompts": {step.id: prompts[step.prompt] for step in steps if isinstance(step, LlmStep)},
         "paths": paths(spec),
         "llm_steps": [step for step in steps if isinstance(step, LlmStep)],
         "code_steps": [step for step in steps if isinstance(step, CodeStep)],
     }
-    return _tidy({n: environment.get_template(f"{n}.jinja").render(values) for n in FILES})
+    api = openapi(spec, bound, results)
+    client = sdk.parts(api)
+    package = spec.name.replace("-", "_")
+    texts = {n: environment.get_template(f"{n}.jinja").render(values) for n in FILES}
+    texts[f"{package}_client.py"] = environment.get_template("client.py.jinja").render(client)
+    texts = _tidy(texts)
+    library = texts.pop(f"{package}_client.py")
+    return {
+        **{f"{package}/{name}": text for name, text in texts.items()},
+        f"{package}/agent_card.json": _json(agent_card(spec, bound, results)),
+        f"{package}/openapi.json": _json(api),
+        f"{SDK}/{package}_client.py": library,
+        f"{SDK}/{package}_client.ts": environment.get_template("client.ts.jinja").render(client),
+    }
+
+
+def _json(value: dict[str, Any]) -> str:
+    return json.dumps(value, indent=2, ensure_ascii=False) + "\n"
 
 
 def literal(value: Any) -> str:
@@ -167,9 +196,10 @@ def _tool(
     name: str, spec: NormalSpec, contract: Contract, samples: dict[str, Any]
 ) -> dict[str, Any]:
     used = [n for n in sorted(contract.inputs) if n in spec.state or n == KEY]
+    cards = {ask(s.card): s.card for s in spec.steps.values() if isinstance(s, AgentStep)}
     return {
         "name": name,
-        "server": spec.tools[name].server,
+        "server": cards[name] if name in cards else spec.tools[name].server,
         "inputs": [
             {
                 "name": n,

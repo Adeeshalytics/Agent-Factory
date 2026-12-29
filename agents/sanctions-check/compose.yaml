@@ -1,0 +1,35 @@
+# One release of the agent, in two containers. forge apply sets every AGENT_ variable without a
+# default, and starts each release as a project of its own, so that two can run side by side. Only
+# the router can reach them.
+name: ${AGENT_PROJECT:?set by forge apply}-${AGENT_SLOT:?set by forge apply}
+
+services:
+  agent:
+    image: ${AGENT_IMAGE:?set by forge apply}
+    labels:
+      agent.name: ${AGENT_PROJECT}
+      agent.version: ${AGENT_VERSION:?set by forge apply}
+    environment:
+      DATABASE_URL: ${AGENT_DATABASE_URL:-postgresql://postgres:postgres@postgres:5432/agent}
+      TOOL_SERVERS: '{"sanctions-list": "http://sanctions-list:8000/mcp"}'
+      ADMIN_TOKEN: ${ADMIN_TOKEN:-local-admin}
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
+      OTEL_EXPORTER_OTLP_HEADERS: ${OTEL_EXPORTER_OTLP_HEADERS:-}
+    networks:
+      default:
+        aliases: ["${AGENT_PROJECT}-${AGENT_SLOT}"]
+    # If one dies, the other goes on with its cases until it is back.
+    deploy:
+      replicas: ${AGENT_REPLICAS:-2}
+    restart: on-failure
+    stop_grace_period: 60s
+    healthcheck:
+      test: [CMD, .venv/bin/python, -c, "import urllib.request as r; r.urlopen('http://127.0.0.1:8000/health', timeout=2)"]
+      interval: 2s
+      timeout: 5s
+      retries: 20
+
+networks:
+  default:
+    name: agentfactory_default
+    external: true

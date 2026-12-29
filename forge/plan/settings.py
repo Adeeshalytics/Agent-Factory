@@ -3,9 +3,11 @@
 from collections.abc import Iterator
 from fractions import Fraction
 
+from forge.generate.bind import bind
 from forge.plan.findings import Finding, behaviour, breaking, safe, warning
 from forge.plan.upgrade import Upgrade
 from forge.spec.models import LlmStep
+from runtime.results import result_fields
 
 SECONDS = {"second": 1, "minute": 60, "hour": 3600}
 
@@ -15,6 +17,7 @@ def setting_rules(up: Upgrade) -> Iterator[Finding]:
     yield from _guardrails(up)
     yield from _behaviour(up)
     yield from _api(up)
+    yield from _results(up)
     yield from _context(up)
     yield from _code(up)
 
@@ -65,6 +68,19 @@ def _api(up: Upgrade) -> Iterator[Finding]:
         yield warning(f"the API rate limit fell {text}", "busy callers may be refused")
     elif old.rate_limit != new.rate_limit:
         yield safe(f"the API rate limit changed {text}")
+
+
+def _results(up: Upgrade) -> Iterator[Finding]:
+    old, new = (set(result_fields(r.model_dump(mode="json"))) for r in (up.old, up.new))
+    for name in sorted(old - new):
+        message = f'callers no longer get the result "{name}"'
+        yield breaking(message, "other systems and agents may need it")
+    always, still = (bind(r.spec, r.contracts).at_end for r in (up.old, up.new))
+    for name in sorted((always - still) & old & new):
+        message = f'the result "{name}" of a finished case may now be missing'
+        yield breaking(message, "other systems and agents may need it")
+    if up.old.spec.description != up.new.spec.description:
+        yield safe("the description of the agent changed")
 
 
 def _rate(limit: str) -> Fraction:

@@ -1,0 +1,354 @@
+{
+  "agents": {
+    "sanctions-check": {
+      "description": "Compares the name of a customer with a sanctions list.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "customer": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "customer"
+        ],
+        "type": "object"
+      },
+      "name": "sanctions-check",
+      "outputSchema": {
+        "properties": {
+          "sanctions": {
+            "enum": [
+              "clear",
+              "match",
+              "possible"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "sanctions"
+        ],
+        "type": "object"
+      }
+    }
+  },
+  "code": {
+    "extensions/fake_model.py": "sha256:c7c0023434ef9999ff1f19cb7566f2b6b94154161e0c7b9ff7b4f4668bc4e65f",
+    "generator": "sha256:127050b0d78d6ff15460c91561ca8c8ad122038fd70eab0684d216fb4544880f",
+    "runtime": "sha256:bf8cc4ee4be4bab75e270c9543706a677c1c9566b7ee38e26203110768f5f9dc"
+  },
+  "features": {},
+  "format": "release/v1",
+  "hash": "sha256:e7658837c34248701d2bad50bd6ebfa19c3d1b6e3ad7ff331143c865112d1c45",
+  "packages": {
+    "a2a-sdk": "1.4.1",
+    "langchain-core": "1.9.7",
+    "langchain-openai": "1.8.11",
+    "langgraph": "1.3.6",
+    "langgraph-checkpoint": "4.4.2",
+    "langgraph-checkpoint-postgres": "3.3.0",
+    "mcp": "2.4.1",
+    "psycopg": "3.3.11",
+    "pydantic": "2.14.4"
+  },
+  "spec": {
+    "api": {
+      "rate_limit": "600/minute",
+      "scopes": {
+        "approve": "cases.approve",
+        "start": "cases.write"
+      }
+    },
+    "api_version": "agent/v1",
+    "context": {
+      "documents": null,
+      "features": []
+    },
+    "description": "Rates the risk of a fraud alert and opens a case at the bank if an analyst agrees.",
+    "guardrails": {
+      "max_steps": 20,
+      "max_tokens": 8000,
+      "redact": [
+        "account_number",
+        "national_id"
+      ]
+    },
+    "model": {
+      "name": "fixed-rules",
+      "provider": "fake",
+      "temperature": 0.0
+    },
+    "moves": {},
+    "name": "fraud-triage",
+    "prompts": {
+      "prompts/assess.md": "6b26219c52a859f67924ff3fd3486bb54096242e1d5ac082af258fde001c54dc"
+    },
+    "start": "gather_context",
+    "state": {
+      "alert_id": {
+        "default": null,
+        "required": true,
+        "type": "string",
+        "values": null
+      },
+      "case_ref": {
+        "default": null,
+        "required": false,
+        "type": "string",
+        "values": null
+      },
+      "customer": {
+        "default": null,
+        "required": false,
+        "type": "object",
+        "values": null
+      },
+      "decision": {
+        "default": null,
+        "required": false,
+        "type": "enum",
+        "values": [
+          "clear",
+          "escalate"
+        ]
+      },
+      "risk": {
+        "default": null,
+        "required": false,
+        "type": "enum",
+        "values": [
+          "high",
+          "low",
+          "medium"
+        ]
+      },
+      "sanctions": {
+        "default": null,
+        "required": false,
+        "type": "enum",
+        "values": [
+          "clear",
+          "match",
+          "possible"
+        ]
+      },
+      "transactions": {
+        "default": null,
+        "required": false,
+        "type": "array",
+        "values": null
+      }
+    },
+    "steps": {
+      "analyst_check": {
+        "id": "analyst_check",
+        "output": [
+          "decision"
+        ],
+        "routes": {
+          "clear": "end",
+          "escalate": "open_case"
+        },
+        "type": "approval"
+      },
+      "assess": {
+        "id": "assess",
+        "next": "analyst_check",
+        "output": [
+          "risk"
+        ],
+        "prompt": "prompts/assess.md",
+        "type": "llm"
+      },
+      "check_sanctions": {
+        "card": "sanctions-check",
+        "id": "check_sanctions",
+        "next": "assess",
+        "type": "agent"
+      },
+      "gather_context": {
+        "id": "gather_context",
+        "next": "check_sanctions",
+        "type": "tools",
+        "use": [
+          "get_customer",
+          "get_transactions"
+        ]
+      },
+      "open_case": {
+        "id": "open_case",
+        "next": "end",
+        "type": "tools",
+        "use": [
+          "open_case"
+        ]
+      }
+    },
+    "tools": {
+      "get_customer": {
+        "access": "read",
+        "approval": null,
+        "name": "get_customer",
+        "server": "bank"
+      },
+      "get_transactions": {
+        "access": "read",
+        "approval": null,
+        "name": "get_transactions",
+        "server": "bank"
+      },
+      "open_case": {
+        "access": "write",
+        "approval": "analyst_check",
+        "name": "open_case",
+        "server": "bank"
+      }
+    },
+    "version": "2.1.0"
+  },
+  "tools": {
+    "get_customer": {
+      "description": "The customer an alert is about.",
+      "inputSchema": {
+        "properties": {
+          "alert_id": {
+            "pattern": "^[A-Za-z0-9-]{1,64}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "alert_id"
+        ],
+        "type": "object"
+      },
+      "name": "get_customer",
+      "outputSchema": {
+        "$defs": {
+          "Customer": {
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "name"
+            ],
+            "title": "Customer",
+            "type": "object"
+          }
+        },
+        "properties": {
+          "customer": {
+            "$ref": "#/$defs/Customer"
+          }
+        },
+        "required": [
+          "customer"
+        ],
+        "title": "CustomerFound",
+        "type": "object"
+      }
+    },
+    "get_transactions": {
+      "description": "The recent transactions behind an alert.",
+      "inputSchema": {
+        "properties": {
+          "alert_id": {
+            "pattern": "^[A-Za-z0-9-]{1,64}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "alert_id"
+        ],
+        "type": "object"
+      },
+      "name": "get_transactions",
+      "outputSchema": {
+        "$defs": {
+          "Transaction": {
+            "properties": {
+              "amount": {
+                "type": "number"
+              },
+              "new_device": {
+                "type": "boolean"
+              },
+              "note": {
+                "default": "",
+                "type": "string"
+              }
+            },
+            "required": [
+              "amount",
+              "new_device"
+            ],
+            "title": "Transaction",
+            "type": "object"
+          }
+        },
+        "properties": {
+          "transactions": {
+            "items": {
+              "$ref": "#/$defs/Transaction"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "transactions"
+        ],
+        "title": "TransactionsFound",
+        "type": "object"
+      }
+    },
+    "open_case": {
+      "description": "Open a fraud case. Repeating a call with the same key returns the same case.",
+      "inputSchema": {
+        "properties": {
+          "alert_id": {
+            "pattern": "^[A-Za-z0-9-]{1,64}$",
+            "type": "string"
+          },
+          "idempotency_key": {
+            "maxLength": 255,
+            "minLength": 1,
+            "type": "string"
+          },
+          "risk": {
+            "enum": [
+              "low",
+              "medium",
+              "high"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "alert_id",
+          "risk",
+          "idempotency_key"
+        ],
+        "type": "object"
+      },
+      "name": "open_case",
+      "outputSchema": {
+        "properties": {
+          "case_ref": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "case_ref"
+        ],
+        "title": "CaseOpened",
+        "type": "object"
+      }
+    }
+  }
+}

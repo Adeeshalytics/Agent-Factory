@@ -13,6 +13,7 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Depends, FastAPI, Header, Request
 from pydantic import BaseModel, ConfigDict
 
+from runtime.agents import Agent
 from runtime.models import redact
 from runtime.service.cases import Asked, Cases
 from runtime.service.problems import Refused, add_problems
@@ -64,6 +65,8 @@ def create_app(
     lock: dict[str, Any],
     admin_token: str,
     hidden: list[str],
+    agents: Mapping[str, Agent] | None = None,
+    about: Mapping[str, dict[str, Any]] | None = None,
 ) -> FastAPI:
     app = FastAPI(title=lock["spec"]["name"], version=lock["spec"]["version"])
     add_problems(app, "release", trust_traces=True)
@@ -73,6 +76,13 @@ def create_app(
     @app.get("/health")
     def health() -> dict[str, str]:
         return {"release": lock["hash"]}
+
+    @app.get("/about/{what}", dependencies=[admin_only(admin_token)])
+    def describe(what: str) -> dict[str, Any]:
+        """A file that was generated with this release, for the router to show."""
+        if what not in (about or {}):
+            raise Refused(404, "this release does not have that")
+        return dict((about or {})[what])
 
     @callers.post("/cases", status_code=202)
     def start(given: dict[str, Any], asked: AskedNow) -> dict[str, Any]:
@@ -115,7 +125,8 @@ def create_app(
     @admin.get("/check")
     def check(cases_of: str | None = None) -> dict[str, list[str]]:
         lost = cases.lost(cases_of) if cases_of else []
-        return {"problems": [*_tool_problems(servers, lock), *lost]}
+        problems, notes = _agent_problems(agents or {}, lock)
+        return {"problems": [*_tool_problems(servers, lock), *problems, *lost], "notes": notes}
 
     @admin.get("/cases/{case}/record")
     def record(case: str) -> dict[str, Any]:
@@ -156,13 +167,26 @@ def _tool_problems(servers: Mapping[str, McpServer], lock: dict[str, Any]) -> li
     return problems
 
 
-def result_fields(lock: dict[str, Any]) -> list[str]:
-    """What the agent has worked out or done, but not what it has read about somebody."""
-    spec, found = lock["spec"], set[str]()
-    for step in spec["steps"].values():
-        found.update(step.get("output", []))
-        for tool in step.get("use", []):
-            if spec["tools"][tool]["access"] == "write":
-                schema = lock["tools"][tool].get("outputSchema") or {}
-                found.update(schema.get("properties", {}))
-    return sorted(found & spec["state"].keys() - set(spec["guardrails"]["redact"]))
+def _agent_problems(
+    agents: Mapping[str, Agent], lock: dict[str, Any]
+) -> tuple[list[str], list[str]]:
+    """Other agents that are not what this release was built for, and those that are just away.
+
+    Cases go on without an agent that is away. So that must not keep anybody from an upgrade, which
+    may even be the one that repairs something.
+    """
+    problems, notes = [], []
+    for name, card in lock.get("agents", {}).items():
+        if name not in agents:
+            problems.append(f'no address is set for the agent "{name}"')
+            continue
+        try:
+            offered = agents[name].contract()
+        except Exception as error:
+            reason = type(error).__name__
+            notes.append(f'the agent "{name}" does not answer, so cases go on without it: {reason}')
+            continue
+        parts = ("name", "inputSchema", "outputSchema")
+        if offered is None or any(offered[part] != card[part] for part in parts):
+            problems.append(f'the agent "{name}" is not the one this release was built for')
+    return problems, notes

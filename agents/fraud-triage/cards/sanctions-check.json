@@ -1,0 +1,32 @@
+{
+  "description": "Compares the name of a customer with a sanctions list.",
+  "inputSchema": {
+    "additionalProperties": false,
+    "properties": {
+      "customer": {
+        "type": "object"
+      }
+    },
+    "required": [
+      "customer"
+    ],
+    "type": "object"
+  },
+  "name": "sanctions-check",
+  "outputSchema": {
+    "properties": {
+      "sanctions": {
+        "enum": [
+          "clear",
+          "match",
+          "possible"
+        ],
+        "type": "string"
+      }
+    },
+    "required": [
+      "sanctions"
+    ],
+    "type": "object"
+  }
+}

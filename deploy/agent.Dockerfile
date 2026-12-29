@@ -8,6 +8,8 @@ RUN UV_COMPILE_BYTECODE=1 uv sync --locked --no-dev --no-install-project
 COPY . .
 ARG PACKAGE
 ENV PACKAGE=$PACKAGE HOST=0.0.0.0 PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
+# Its own traces would hold whole cases.
+ENV OTEL_INSTRUMENTATION_A2A_SDK_ENABLED=false
 USER 1000
 EXPOSE 8000
 # exec, so that the service gets the stop signal and finishes its requests.

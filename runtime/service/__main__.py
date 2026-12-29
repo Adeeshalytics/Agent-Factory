@@ -7,17 +7,21 @@ import os
 import sys
 import threading
 import time
+from importlib import resources
 from pathlib import Path
 from typing import Any
 
 import uvicorn
 from fastapi import FastAPI
 
+from runtime.agents import Agent
 from runtime.models import FakeModel, Model, ModelSettings
-from runtime.service.app import create_app, result_fields
+from runtime.results import result_fields
+from runtime.service.app import create_app
 from runtime.service.cases import Cases
 from runtime.service.leases import LeasedSaver
 from runtime.service.store import create_checkpoint_tables, open_pool
+from runtime.signin import ClientSignIn
 from runtime.tools import McpServer
 from runtime.tracing import send_traces
 
@@ -29,8 +33,9 @@ def build(package: str, lock: dict[str, Any], environment: dict[str, str]) -> tu
     create_checkpoint_tables(pool, saver)
     addresses = json.loads(environment.get("TOOL_SERVERS", "{}"))
     servers = {name: McpServer(url) for name, url in addresses.items()}
+    agents = _agents(environment)
     model = _model(package, part["settings"].MODEL, environment)
-    graph = part["graph"].build_graph(part["tools"].McpTools(servers), model, saver)
+    graph = part["graph"].build_graph(part["tools"].McpTools({**servers, **agents}), model, saver)
     spec = lock["spec"]
     cases = Cases(pool, graph, spec["name"], spec["version"], spec["api"], result_fields(lock))
     cases.prepare()
@@ -41,6 +46,8 @@ def build(package: str, lock: dict[str, Any], environment: dict[str, str]) -> tu
         lock,
         environment["ADMIN_TOKEN"],
         part["settings"].REDACT,
+        agents,
+        about(package),
     )
     return app, cases
 
@@ -59,6 +66,25 @@ def stop_when_over(cases: Cases, server: uvicorn.Server) -> None:
 log = logging.getLogger(__name__)
 
 _PARTS = ("graph", "settings", "state", "tools")
+
+
+def _agents(environment: dict[str, str]) -> dict[str, Agent]:
+    """The other agents this one asks, and how it signs in there."""
+    addresses = json.loads(environment.get("AGENT_SERVERS", "{}"))
+    if not addresses:
+        return {}
+    sign_in = ClientSignIn(
+        environment["OAUTH_TOKEN_URL"],
+        environment["OAUTH_CLIENT"],
+        environment["OAUTH_CLIENT_SECRET"],
+    )
+    return {name: Agent(url, sign_in.token) for name, url in addresses.items()}
+
+
+def about(package: str) -> dict[str, dict[str, Any]]:
+    folder = resources.files(package)
+    names = ("agent_card", "openapi")
+    return {n: json.loads((folder / f"{n}.json").read_text(encoding="utf-8")) for n in names}
 
 
 def _model(package: str, settings: ModelSettings, environment: dict[str, str]) -> Model:

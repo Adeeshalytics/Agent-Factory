@@ -7,7 +7,7 @@ from typing import Any
 import yaml
 
 from forge.generate.bind import bind
-from forge.generate.contracts import Schema, kind_of_schema
+from forge.generate.contracts import Schema, ask, kind_of_schema
 from forge.generate.render import sample
 from forge.lock.release import Release
 from forge.spec.models import ApprovalStep, LlmStep
@@ -72,12 +72,17 @@ def copy_case(release: Release, steps: list[dict[str, Any]], keep: list[str]) ->
             answers += wrote.values()
         elif wrote:
             for call in calls.get(name, []):
-                found = {n: wrote[n] for n in (*call.outputs, *call.maybe) if n in wrote}
+                found = {
+                    n: wrote[n] for n in (*call.outputs, *call.promised, *call.maybe) if n in wrote
+                }
                 kept = {n: value for n, value in found.items() if value is not None}
                 results.setdefault(call.tool, []).append(kept)
 
     called = list(results)
     notes = []
+    agents = {ask(name): card for name, card in release.agents.items()}
+    for agent in agents.keys() - results.keys():
+        results[agent] = [{}]
     for tool in spec.tools:
         if tool not in results:
             results[tool] = [{}]
@@ -85,8 +90,12 @@ def copy_case(release: Release, steps: list[dict[str, Any]], keep: list[str]) ->
     hide = _Hide(keep, {value for f in spec.state.values() for value in f.values or []})
     tools = {}
     for tool, all_results in results.items():
-        schema: Any = release.tools[tool].get("outputSchema") or {}
-        filled = [_complete(hide(result), schema, schema) for result in all_results]
+        schema: Any = (agents.get(tool) or release.tools[tool]).get("outputSchema") or {}
+        filled: list[Any] = [
+            # If another agent did not answer, that is what the scenario has to say.
+            {} if tool in agents and not result else _complete(hide(result), schema, schema)
+            for result in all_results
+        ]
         tools[tool] = filled[0] if len(filled) == 1 else filled
     needed = [n for n, f in spec.state.items() if f.required and f.default is None]
     given = {name: hide(given.get(name, "removed"), name) for name in [*given, *needed]}

@@ -4,11 +4,14 @@ LangGraph itself checks nothing here. After an upgrade, a renamed field would ar
 narrowed one would keep a value the new release forbids, both without an error.
 """
 
+import logging
 from collections.abc import Mapping
 from copy import deepcopy
 from typing import Any, get_type_hints
 
 from pydantic import TypeAdapter, ValidationError
+
+log = logging.getLogger(__name__)
 
 
 class StateError(ValueError):
@@ -58,6 +61,24 @@ class Fields:
             else:
                 checked[name] = None
         return checked
+
+    def from_agent(
+        self, agent: str, values: Any, *promised: str, optional: tuple[str, ...] = ()
+    ) -> Any:
+        """What another agent said. No value at all unless the whole answer is as agreed."""
+        try:
+            return self.check(agent, values, *promised, optional=optional)
+        except StateError as error:
+            log.warning("going on without %s: %s", agent, error)
+            return dict.fromkeys((*promised, *optional))
+
+    def missing(self, state: Mapping[str, Any], agents: Mapping[str, list[str]]) -> list[str]:
+        """The agents that have not given the fields they are asked for."""
+        return [
+            agent
+            for agent, names in agents.items()
+            if any(self.find(name, state) is None for name in names)
+        ]
 
     def schema(self, *names: str) -> dict[str, Any]:
         """The JSON schema of an answer that holds exactly these fields."""

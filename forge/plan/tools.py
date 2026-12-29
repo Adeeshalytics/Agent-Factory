@@ -1,11 +1,11 @@
-"""Rules for tools. A case may still call them the way the old release did, after a rollback or
-while both releases run, so both directions count."""
+"""Rules for tools and for other agents. A case may still call them the way the old release did,
+after a rollback or while both releases run, so both directions count."""
 
 import json
 from collections.abc import Iterator
 from typing import Any
 
-from forge.generate.contracts import KEY, Schema
+from forge.generate.contracts import KEY, Schema, ask
 from forge.plan.findings import Finding, behaviour, blocked, breaking, safe, warning
 from forge.plan.upgrade import Upgrade
 
@@ -26,10 +26,19 @@ def tool_rules(up: Upgrade) -> Iterator[Finding]:
             servers = f'"{old[name].server}" to "{new[name].server}"'
             yield warning(f"tool {name} moved from server {servers}")
         before, after = up.old.tools[name], up.new.tools[name]
-        said = [*_inputs(up, name), *_outputs(up, name), *_rest(before, after, name)]
-        yield from said
-        if not said and _sorted(before) != _sorted(after):
-            yield warning(f"tool {name} changed in a way the rules do not know")
+        yield from _contract(up, name, f"tool {name}", before, after)
+    for card in sorted(up.old.agents.keys() & up.new.agents.keys()):
+        before, after = up.old.agents[card], up.new.agents[card]
+        yield from _contract(up, ask(card), f"agent {card}", before, after)
+
+
+def _contract(
+    up: Upgrade, name: str, what: str, before: Schema, after: Schema
+) -> Iterator[Finding]:
+    said = [*_inputs(up, name, what), *_outputs(up, name, what), *_rest(before, after, what)]
+    yield from said
+    if not said and _sorted(before) != _sorted(after):
+        yield warning(f"{what} changed in a way the rules do not know")
 
 
 def _access(up: Upgrade, name: str) -> Iterator[Finding]:
@@ -49,42 +58,42 @@ def _access(up: Upgrade, name: str) -> Iterator[Finding]:
         )
 
 
-def _inputs(up: Upgrade, name: str) -> Iterator[Finding]:
+def _inputs(up: Upgrade, name: str, what: str) -> Iterator[Finding]:
     old, new = up.old.contracts[name], up.new.contracts[name]
     for given in sorted(new.required - old.required):
         if given in old.inputs:
-            yield breaking(f'tool {name}: field "{given}" is now required', OLD_CALLS)
+            yield breaking(f'{what}: field "{given}" is now required', OLD_CALLS)
         else:
-            yield breaking(f'tool {name}: new required field "{given}"', OLD_CALLS)
+            yield breaking(f'{what}: new required field "{given}"', OLD_CALLS)
     for given in sorted(new.inputs.keys() - old.inputs.keys() - new.required):
         if given in up.new.spec.state and given != KEY:
-            yield behaviour(f'tool {name}: new optional field "{given}", which is now sent')
+            yield behaviour(f'{what}: new optional field "{given}", which is now sent')
         else:
-            yield safe(f'tool {name}: new optional field "{given}"', adds=True)
+            yield safe(f'{what}: new optional field "{given}"', adds=True)
     for given in sorted(old.required & new.inputs.keys() - new.required):
-        yield safe(f'tool {name}: field "{given}" is now optional')
+        yield safe(f'{what}: field "{given}" is now optional')
     for given in sorted(old.inputs.keys() - new.inputs.keys()):
-        message = f'tool {name}: field "{given}" removed'
+        message = f'{what}: field "{given}" removed'
         if given not in up.old.spec.state and given != KEY:
             yield safe(message, "it was never sent")
-        elif up.new.tools[name]["inputSchema"].get("additionalProperties") is False:  # type: ignore[union-attr]
-            yield breaking(message, "the tool refuses calls that still send it")
+        elif not new.takes_more:
+            yield breaking(message, "calls that still send it are refused")
         else:
             yield warning(message, "the old release still sends it")
     for given in sorted(old.inputs.keys() & new.inputs.keys()):
         if not old.inputs[given].fits(new.inputs[given]):
-            message = f'tool {name}: field "{given}" accepts less than before'
-            yield breaking(message, "a saved case can hold a value the tool now refuses")
+            message = f'{what}: field "{given}" accepts less than before'
+            yield breaking(message, "a saved case can hold a value that is now refused")
         elif old.inputs[given].nullable and not new.inputs[given].nullable:
-            yield safe(f'tool {name}: field "{given}" refuses null', "null is never sent")
+            yield safe(f'{what}: field "{given}" refuses null', "null is never sent")
         elif old.inputs[given] != new.inputs[given]:
-            yield safe(f'tool {name}: field "{given}" accepts more than before', adds=True)
+            yield safe(f'{what}: field "{given}" accepts more than before', adds=True)
 
 
-def _outputs(up: Upgrade, name: str) -> Iterator[Finding]:
+def _outputs(up: Upgrade, name: str, what: str) -> Iterator[Finding]:
     old, new = up.old.contracts[name], up.new.contracts[name]
     for result in sorted(old.outputs.keys() | new.outputs.keys()):
-        subject = f'tool {name}: result "{result}"'
+        subject = f'{what}: result "{result}"'
         if result not in old.outputs:
             if result in up.new.spec.state:
                 yield behaviour(f"{subject} is new and is now kept", adds=True)
@@ -96,9 +105,9 @@ def _outputs(up: Upgrade, name: str) -> Iterator[Finding]:
         elif result not in new.outputs:
             yield breaking(f"{subject} removed", "the old release expects it")
         else:
-            if result in old.certain - new.certain:
+            if result in old.given - new.given:
                 yield breaking(f"{subject} may now be missing", "the old release needs it")
-            elif result in new.certain - old.certain:
+            elif result in new.given - old.given:
                 yield safe(f"{subject} is now always given")
             if not new.outputs[result].fits(old.outputs[result]):
                 message = f"{subject} can hold values it could not before"
@@ -107,7 +116,7 @@ def _outputs(up: Upgrade, name: str) -> Iterator[Finding]:
                 yield safe(f"{subject} changed, and the old release accepts all of it")
 
 
-def _rest(old: Schema, new: Schema, name: str) -> Iterator[Finding]:
+def _rest(old: Schema, new: Schema, what: str) -> Iterator[Finding]:
     """What the rules above do not understand, such as a pattern, must not pass in silence."""
     for side, word in (("inputSchema", "field"), ("outputSchema", "result")):
         before, after = old.get(side) or {}, new.get(side) or {}
@@ -117,10 +126,10 @@ def _rest(old: Schema, new: Schema, name: str) -> Iterator[Finding]:
             changed.append(f"the {word}s as a whole")
         for each in changed:
             yield warning(
-                f"tool {name}: the limits on {each} changed", "the rules cannot tell which way"
+                f"{what}: the limits on {each} changed", "the rules cannot tell which way"
             )
     if _plain(old) == _plain(new) and _sorted(old) != _sorted(new):
-        yield behaviour(f"the description of tool {name} changed")
+        yield behaviour(f"the description of {what} changed")
 
 
 def _rules(schema: Schema, name: str | None = None) -> Any:

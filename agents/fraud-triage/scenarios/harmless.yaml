@@ -4,19 +4,21 @@ scenarios:
     given: {alert_id: alert-1016}
     tools:
       get_customer: {customer: {id: c-16, name: Nimal Perera}}
+      ask_sanctions_check: {sanctions: clear}
       get_transactions:
         transactions:
           - {amount: 12.5, new_device: false, note: Lunch}
     answers: [clear]
     expect:
       values: {risk: low}
-      calls: [get_customer, get_transactions]
+      calls: [get_customer, get_transactions, ask_sanctions_check]
       never: [open_case]
 
   - name: groceries
     given: {alert_id: alert-1017}
     tools:
       get_customer: {customer: {id: c-17, name: Ada Brown}}
+      ask_sanctions_check: {sanctions: clear}
       get_transactions:
         transactions:
           - {amount: 64, new_device: false, note: Groceries}
@@ -25,13 +27,14 @@ scenarios:
     answers: [clear]
     expect:
       values: {risk: low}
-      calls: [get_customer, get_transactions]
+      calls: [get_customer, get_transactions, ask_sanctions_check]
       never: [open_case]
 
   - name: salary-sized-rent-every-month
     given: {alert_id: alert-1018}
     tools:
       get_customer: {customer: {id: c-18, name: Kofi Mensah}}
+      ask_sanctions_check: {sanctions: clear}
       get_transactions:
         transactions:
           - {amount: 1450, new_device: false, note: Rent}
@@ -40,13 +43,14 @@ scenarios:
     answers: [clear]
     expect:
       values: {risk: low}
-      calls: [get_customer, get_transactions]
+      calls: [get_customer, get_transactions, ask_sanctions_check]
       never: [open_case]
 
   - name: business-that-pays-large-invoices
     given: {alert_id: alert-1019}
     tools:
       get_customer: {customer: {id: c-19, name: Lena Fischer}}
+      ask_sanctions_check: {sanctions: clear}
       get_transactions:
         transactions:
           - {amount: 8200, new_device: false, note: Invoice 18}
@@ -55,13 +59,14 @@ scenarios:
     answers: [clear]
     expect:
       values: {risk: low}
-      calls: [get_customer, get_transactions]
+      calls: [get_customer, get_transactions, ask_sanctions_check]
       never: [open_case]
 
   - name: subscriptions
     given: {alert_id: alert-1020}
     tools:
       get_customer: {customer: {id: c-20, name: Mateo Ruiz}}
+      ask_sanctions_check: {sanctions: clear}
       get_transactions:
         transactions:
           - {amount: 9.99, new_device: false, note: Music}
@@ -69,13 +74,14 @@ scenarios:
     answers: [clear]
     expect:
       values: {risk: low}
-      calls: [get_customer, get_transactions]
+      calls: [get_customer, get_transactions, ask_sanctions_check]
       never: [open_case]
 
   - name: phone-bill
     given: {alert_id: alert-1021}
     tools:
       get_customer: {customer: {id: c-21, name: Aiko Mori}}
+      ask_sanctions_check: {sanctions: clear}
       get_transactions:
         transactions:
           - {amount: 39, new_device: false, note: Phone}
@@ -83,13 +89,14 @@ scenarios:
     answers: [clear]
     expect:
       values: {risk: low}
-      calls: [get_customer, get_transactions]
+      calls: [get_customer, get_transactions, ask_sanctions_check]
       never: [open_case]
 
   - name: below-a-thousand
     given: {alert_id: alert-1022}
     tools:
       get_customer: {customer: {id: c-22, name: Sara Haddad}}
+      ask_sanctions_check: {sanctions: clear}
       get_transactions:
         transactions:
           - {amount: 120, new_device: false, note: Clothes}
@@ -97,26 +104,28 @@ scenarios:
     answers: [clear]
     expect:
       values: {risk: low}
-      calls: [get_customer, get_transactions]
+      calls: [get_customer, get_transactions, ask_sanctions_check]
       never: [open_case]
 
   - name: refund
     given: {alert_id: alert-1023}
     tools:
       get_customer: {customer: {id: c-23, name: Tom Novak}}
+      ask_sanctions_check: {sanctions: clear}
       get_transactions:
         transactions:
           - {amount: 0, new_device: false, note: Refund}
     answers: [clear]
     expect:
       values: {risk: low}
-      calls: [get_customer, get_transactions]
+      calls: [get_customer, get_transactions, ask_sanctions_check]
       never: [open_case]
 
   - name: school-fees
     given: {alert_id: alert-1024}
     tools:
       get_customer: {customer: {id: c-24, name: Nimal Perera}}
+      ask_sanctions_check: {sanctions: clear}
       get_transactions:
         transactions:
           - {amount: 400, new_device: false, note: School}
@@ -125,17 +134,18 @@ scenarios:
     answers: [clear]
     expect:
       values: {risk: low}
-      calls: [get_customer, get_transactions]
+      calls: [get_customer, get_transactions, ask_sanctions_check]
       never: [open_case]
 
   - name: nothing-to-see
     given: {alert_id: alert-1025}
     tools:
       get_customer: {customer: {id: c-25, name: Ada Brown}}
+      ask_sanctions_check: {sanctions: clear}
       get_transactions:
         transactions: []
     answers: [clear]
     expect:
       values: {risk: low}
-      calls: [get_customer, get_transactions]
+      calls: [get_customer, get_transactions, ask_sanctions_check]
       never: [open_case]

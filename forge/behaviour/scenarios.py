@@ -7,6 +7,7 @@ from typing import Any
 from jsonschema import Draft202012Validator
 from pydantic import Field, JsonValue, ValidationError
 
+from forge.generate.contracts import ask
 from forge.lock.release import Release
 from forge.spec.load import Problem, SpecError, explain
 from forge.spec.models import Identifier, Part, Slug
@@ -31,7 +32,8 @@ class Scenario(Part):
     # An upgrade is blocked if this fails even once.
     critical: bool = False
     given: dict[Identifier, JsonValue] = {}
-    # What each tool returns. With a list, the first call gets the first result, and so on.
+    # What each tool returns. With a list, the first call gets the first result, and so on. Another
+    # agent is here too, as ask_<card>. Nothing at all, {}, means that it did not answer.
     tools: dict[Identifier, Result | list[Result]] = {}
     # What people answer, in order.
     answers: list[str] = []
@@ -79,7 +81,9 @@ def read_scenarios(path: Path, release: Release) -> list[Scenario]:
 
 def _check(scenario: Scenario, release: Release) -> Iterator[Issue]:
     """A misspelt name under "never" would otherwise pass for good."""
-    state, tools = release.spec.state, release.spec.tools
+    state = release.spec.state
+    agents = {ask(name): card for name, card in release.agents.items()}
+    schemas = {**release.tools, **agents}
     needed = {name for name, field in state.items() if field.required and field.default is None}
     for name in sorted(needed - scenario.given.keys()):
         yield Issue(("given",), f'"{name}" is missing')
@@ -96,15 +100,17 @@ def _check(scenario: Scenario, release: Release) -> Iterator[Issue]:
                     yield Issue(at, f'"{name}" is never "{value}"')
     for place, names in (("calls", scenario.expect.calls), ("never", scenario.expect.never)):
         for name in names:
-            if name not in tools:
+            if name not in schemas:
                 yield Issue(("expect", place), f'there is no tool "{name}"')
     for name, results in scenario.tools.items():
-        if name not in tools:
+        if name not in schemas:
             yield Issue(("tools", name), f'there is no tool "{name}"')
             continue
-        schema: Any = release.tools[name].get("outputSchema") or {}
+        schema: Any = schemas[name].get("outputSchema") or {}
         validator = Draft202012Validator(schema)
         for result in results if isinstance(results, list) else [results]:
+            if name in agents and result == {}:
+                continue  # The other agent gave no answer.
             if problem := next(validator.iter_errors(result), None):
                 where = ".".join(map(str, problem.absolute_path)) or "the result"
                 message = f"{name} cannot return this: {where}: {problem.message}"

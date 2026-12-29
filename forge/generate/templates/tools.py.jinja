@@ -3,7 +3,7 @@
 from collections.abc import Mapping
 from typing import Any, Literal, NotRequired, Protocol, TypedDict, cast
 
-from runtime.tools import McpServer
+from runtime.tools import Server
 {% macro signature(tool) -%}
 def {{ tool.name }}(self{% if tool.inputs %}, *{% endif %}
 {%- for input in tool.inputs %}, {{ input.name }}: {{ input.type }}
@@ -33,9 +33,9 @@ class Tools(Protocol):
 
 
 class McpTools:
-    """Calls the real tools. Needs one server for each name under `server` in agent.yaml."""
+    """Calls the real tools. Needs one server for each `server` and `card` in agent.yaml."""
 
-    def __init__(self, servers: Mapping[str, McpServer]) -> None:
+    def __init__(self, servers: Mapping[str, Server]) -> None:
         self._servers = servers
 {% for tool in tools %}
 
