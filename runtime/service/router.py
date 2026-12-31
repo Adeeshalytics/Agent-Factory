@@ -7,7 +7,6 @@ Sign-in, scopes, rate limits and callbacks are here, so they also cover releases
 Other agents find the card of this one here, and can use it over A2A and MCP.
 """
 
-import logging
 import os
 import threading
 from collections.abc import AsyncIterator
@@ -22,6 +21,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.routing import Route
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from runtime.logs import set_up
 from runtime.service import a2a_server, mcp_server
 from runtime.service.callbacks import Callbacks
 from runtime.service.front import Front
@@ -161,6 +161,10 @@ def create_router(
         path = f"/admin/cases/{case}/record"
         return releases.send(lambda: releases.of_any_case(case), "GET", path)
 
+    @admin.get("/audit")
+    def audit_log(after: int = 0, case: str | None = None) -> dict[str, Any]:
+        return {"events": releases.audit(after, case)}
+
     @admin.get("/releases")
     def list_releases() -> dict[str, Any]:
         return {"releases": releases.all()}
@@ -240,12 +244,12 @@ def _start(environment: dict[str, str]) -> None:
     stopping = threading.Event()
     sender = threading.Thread(target=callbacks.deliver_until, args=[stopping], daemon=True)
     sender.start()
-    uvicorn.run(app, host=environment.get("HOST", "127.0.0.1"), port=8000)
+    uvicorn.run(app, host=environment.get("HOST", "127.0.0.1"), port=8000, log_config=None)
     stopping.set()
     sender.join(15)
 
 
 if __name__ == "__main__":
-    logging.basicConfig(level=logging.INFO)
+    set_up()
     send_traces(f"{os.environ['AGENT']}-router", "")
     _start(dict(os.environ))

@@ -5,9 +5,11 @@ import json
 from collections.abc import Iterator
 from typing import Any
 
+from forge.generate.bind import bind, bindable
 from forge.generate.contracts import KEY, Schema, ask
-from forge.plan.findings import Finding, behaviour, blocked, breaking, safe, warning
+from forge.plan.findings import Finding, behaviour, blocked, breaking, for_cases, safe, warning
 from forge.plan.upgrade import Upgrade
+from forge.spec.models import ApprovalStep, ToolsStep
 
 OLD_CALLS = "the old release does not send it, so its cases would fail"
 NOTES = {"title", "description", "examples", "$comment"}
@@ -30,6 +32,38 @@ def tool_rules(up: Upgrade) -> Iterator[Finding]:
     for card in sorted(up.old.agents.keys() & up.new.agents.keys()):
         before, after = up.old.agents[card], up.new.agents[card]
         yield from _contract(up, ask(card), f"agent {card}", before, after)
+    yield from _unseen(up)
+
+
+def _unseen(up: Upgrade) -> Iterator[Finding]:
+    """Values that a write would now send, although nobody who approved it has seen them.
+
+    The check before a write compares it with what the person was shown, so it would be refused.
+    """
+    old, new = up.old.spec, up.new.spec
+    shown = bind(old, up.old.contracts).shown
+    for name in up.waiting:
+        step = old.steps[up.old_names[name]]
+        if isinstance(step, ApprovalStep) and name in up.kept:
+            gates = {step.id: up.kept[name]}
+        elif isinstance(step, ToolsStep):
+            # It may have failed after the approval.
+            asked = {old.tools[tool].approval for tool in step.use} - {None}
+            gates = {gate: up.now[gate] for gate in asked if gate in up.now}
+        else:
+            continue
+        for before, now in gates.items():
+            # Without a write behind it, an approval shows everything the case knows.
+            seen = {each.name for each in shown[before]} if before in shown else {*old.state}
+            output = {
+                n for s in new.steps.values() if s.id == now for n in getattr(s, "output", [])
+            }
+            for tool in sorted(n for n, each in new.tools.items() if each.approval == now):
+                sent = {*bindable(up.new.contracts[tool], new)} - seen - output
+                for field in sorted(sent):
+                    message = f'whoever approves a case at "{before}" was not shown "{field}"'
+                    reason = f"{tool} would now send it, so the write is refused"
+                    yield for_cases(breaking(message, reason, "wait until these cases are over"))
 
 
 def _contract(

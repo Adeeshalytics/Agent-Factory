@@ -272,8 +272,8 @@ def _changes_after(
             continue
         for each in sorted(changed):
             yield (
-                f'"{name}" can change "{each}" after "{gate.id}", so "{tool}" may send '
-                "something the analyst did not see"
+                f'"{name}" can change "{each}" after "{gate.id}". If it does, "{tool}" is refused, '
+                "because the analyst did not see that value"
             )
 
 

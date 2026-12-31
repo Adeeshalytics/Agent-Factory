@@ -33,7 +33,7 @@ def _model(up: Upgrade) -> Iterator[Finding]:
 
 def _guardrails(up: Upgrade) -> Iterator[Finding]:
     old, new = up.old.spec.guardrails, up.new.spec.guardrails
-    for name in ("max_steps", "max_tokens"):
+    for name in ("max_steps", "max_tokens", "max_seconds"):
         before, after = getattr(old, name), getattr(new, name)
         if after < before:
             yield warning(f"{name} lowered from {before} to {after}", "a long case may now stop")

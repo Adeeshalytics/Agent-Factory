@@ -3,7 +3,9 @@
 import json
 import re
 from collections import Counter
+from collections.abc import Iterator
 from typing import Any
+from urllib.parse import quote
 
 import httpx
 
@@ -67,6 +69,14 @@ class RunningAgent:
         found = self._send("GET", f"/admin/cases/{case}/record").json()
         lock = parse_lock(json.dumps(found["lock"]), f"the lock at {self.url}")
         return lock, found["steps"]
+
+    def audit(self, case: str | None = None) -> Iterator[list[dict[str, Any]]]:
+        """The audit log in pages, oldest first. Of one case, or all of it."""
+        after = 0
+        only = f"&case={quote(case)}" if case else ""
+        while found := self._send("GET", f"/admin/audit?after={after}{only}").json()["events"]:
+            yield found
+            after = found[-1]["number"]
 
     def close(self, version: str) -> None:
         self._manage("POST", version, "close")

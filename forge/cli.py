@@ -34,6 +34,7 @@ from forge.plan.check import Plan, compare
 from forge.plan.findings import Verdict
 from forge.spec.load import SpecError, load_spec
 from forge.spec.models import AgentStep
+from runtime.service.audit import BrokenChain, Chain
 from runtime.tools import cause
 
 FAILED, BLOCKED, WARNINGS = 1, 2, 3
@@ -300,6 +301,40 @@ def status(
     for version in sorted(states, key=numbers):
         if states[version] in ("open", "closed", "draining"):
             typer.echo(f"{version:<10}{states[version]:<10}{_places(waiting.get(version, {}))}")
+
+
+@app.command()
+def audit(
+    url: Annotated[str, typer.Argument(help="Address of the running agent")],
+    case: Annotated[str | None, typer.Option(help="Show the events of this case")] = None,
+    expect: Annotated[
+        str | None,
+        typer.Option(help="What an earlier run printed as its end. It has to be in the log still"),
+    ] = None,
+) -> None:
+    """Check that nobody has changed the audit log. Exits with 2 if somebody has."""
+    chain, is_there = Chain(), expect is None
+    try:
+        agent = RunningAgent(url, from_environment())
+        for page in agent.audit():
+            for event in page:
+                chain.follow([event])
+                is_there = is_there or expect == f"{chain.number}:{chain.hash}"
+        if not is_there:
+            raise BrokenChain(f"the log no longer has the event {expect}")
+        shown = [json.loads(e["event"]) for page in agent.audit(case) for e in page] if case else []
+    except AgentError as error:
+        typer.echo(str(error), err=True)
+        raise typer.Exit(FAILED) from None
+    except BrokenChain as error:
+        typer.echo(f"BROKEN: {error}", err=True)
+        raise typer.Exit(BLOCKED) from None
+    for event in shown:
+        known = {"number", "agent", "at", "kind", "case"}
+        more = ", ".join(f"{name} {value}" for name, value in event.items() if name not in known)
+        typer.echo(f"{event['at']}  {event['kind']:<18}{more}")
+    typer.echo(f"{chain.number} events, unbroken. Keep this end somewhere else:")
+    typer.echo(f"{chain.number}:{chain.hash}")
 
 
 @app.command(name="test")

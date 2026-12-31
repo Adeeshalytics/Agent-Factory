@@ -1,9 +1,9 @@
 {
-  "x-generated": "by forge from agent.yaml, spec sha256:94ccbf145a090b2aa81f1a9340f27cdfbab470c3aa0266244e41d0aeb9bc920e, code sha256:1f39c314511a335cdadedf1fdb3a200e1c82f2aa2be3e8e5e4e3c5866dd038a4",
+  "x-generated": "by forge from agent.yaml, spec sha256:ab964bb0343a68be2af14e0e1f1f0042fc09580e0048ba4799bd015eb9169da4, code sha256:4da9ad33d3b5fca0655ed4fd5241095d52bbf298bf16d2bb239829f4b888c369",
   "openapi": "3.1.0",
   "info": {
     "title": "fraud-triage",
-    "version": "2.3.0",
+    "version": "2.4.0",
     "description": "Rates the risk of a fraud alert and opens a case at the bank if an analyst agrees."
   },
   "security": [

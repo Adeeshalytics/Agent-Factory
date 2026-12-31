@@ -183,6 +183,9 @@ class Move(Part):
 class Guardrails(Part):
     max_steps: int = Field(default=20, gt=0)
     max_tokens: int = Field(default=8000, gt=0)
+    # How long a case may work without a pause. Waiting for a person does not count. Left out of a
+    # lock while nobody has set it, so that a hash made before it existed still holds.
+    max_seconds: int = Field(default=300, gt=0, exclude_if=lambda value: value == 300)
     redact: list[Identifier] = []
 
 

@@ -16,8 +16,8 @@ from starlette.concurrency import run_in_threadpool
 from runtime.service.front import Front
 from runtime.service.problems import Refused
 from runtime.service.signin import Caller
+from runtime.tools import KEY
 
-KEY = "idempotency_key"
 CASE = {"type": "object", "properties": {"case": {"type": "string"}}, "required": ["case"]}
 
 

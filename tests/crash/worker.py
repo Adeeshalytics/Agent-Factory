@@ -17,12 +17,14 @@ from typing import Any
 from fraud_triage.graph import build_graph
 from fraud_triage.tools import McpTools
 
+from runtime.service.approvals import Approvals
 from runtime.service.cases import Asked, Cases
 from runtime.service.leases import LeasedSaver
 from runtime.service.store import Pool, open_pool
 from runtime.tools import McpServer
 from tests.agents.releases import Clears, Knows, fixed_rules
 from tests.agents.test_through_the_bank import BANK_TOOLS_URL
+from tests.attacks.world import LOCK
 from tests.conftest import DATABASE_URL
 
 ALERT = "alert-2"
@@ -50,13 +52,15 @@ class Moments:
 
 
 class Tools(McpTools):
-    def __init__(self, moments: Moments, delay: float) -> None:
+    def __init__(self, moments: Moments, delay: float, approvals: Approvals) -> None:
         super().__init__(
-            {
-                "bank": McpServer(BANK_TOOLS_URL),
-                "sanctions-check": Clears(),
-                "context-store": Knows(),
-            }
+            approvals.guard(
+                {
+                    "bank": McpServer(BANK_TOOLS_URL),
+                    "sanctions-check": Clears(),
+                    "context-store": Knows(),
+                }
+            )
         )
         self._moments = moments
         self._delay = delay
@@ -85,6 +89,14 @@ class Tools(McpTools):
 
     def open_case(self, **given: Any) -> Any:
         return self._slowly("open_case", super().open_case, given)
+
+
+class Checked(Approvals):
+    moments: Moments
+
+    def check(self, *given: Any) -> None:
+        with self.moments.around("checking the write"):
+            super().check(*given)
 
 
 class Saver(LeasedSaver):
@@ -120,7 +132,10 @@ class Watched(Cases):
 def build(agent: str, lease: float, moments: Moments | None = None, delay: float = 0) -> Watched:
     moments = moments or Moments()
     pool = open_pool(DATABASE_URL)
-    graph = build_graph(Tools(moments, delay), fixed_rules, Saver(pool, moments))
+    approvals = Checked(pool, agent, "1.0.0", LOCK["spec"])
+    approvals.moments = moments
+    tools = Tools(moments, delay, approvals)
+    graph = build_graph(tools, fixed_rules, Saver(pool, moments))
     cases = Watched(pool, graph, agent, "1.0.0", None, RESULTS, lease)
     cases.moments = moments
     cases.prepare()

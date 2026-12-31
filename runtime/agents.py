@@ -13,11 +13,11 @@ from urllib.parse import urlsplit
 import httpx
 
 from runtime.cards import contract_in, plain
+from runtime.tools import KEY
 from runtime.tracing import span
 
 log = logging.getLogger(__name__)
 
-KEY = "idempotency_key"
 CARD = "/.well-known/agent-card.json"
 
 

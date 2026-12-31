@@ -70,7 +70,7 @@ def test_twelve_paused_cases_survive_an_upgrade(demo: Demo) -> None:
     demo.edit("The customer an alert is about.", "Another tool.", "tools/bank.json")
     demo.release()
     tested = demo.plan()
-    assert "SAFE       275 of 275 scenario runs pass (was 275)" in tested.stdout, tested.output
+    assert "SAFE       300 of 300 scenario runs pass (was 300)" in tested.stdout, tested.output
     assert tested.exit_code == 0
     failed = demo.apply()
     assert failed.exit_code == 1, failed.output
@@ -110,6 +110,12 @@ def test_twelve_paused_cases_survive_an_upgrade(demo: Demo) -> None:
     assert docker("ps", "-q", *named).split() == workers[1:]
     assert {(case["status"], case["release"]) for case in finished} == {("finished", "2.0.1")}
     assert bank_count(demo) == opened_before + 8
+
+    # Every write was approved, and the log of both releases is one unbroken chain.
+    log = forge("audit", demo.url, "--case", waiting[1], env=demo.environment)
+    assert log.exit_code == 0, log.output
+    assert "release 2.0.1, step analyst_check, answer escalate, client analyst" in log.stdout
+    assert "case.started      release 1.0.0" in log.stdout and "write.approved" in log.stdout
 
     # An answer that somebody disagrees with becomes a scenario.
     asked = [str(demo.spec), waiting[1], "--url", demo.url, "--name", "lunch-was-fraud"]

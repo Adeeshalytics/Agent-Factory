@@ -16,14 +16,17 @@ from fastapi import FastAPI
 
 from runtime.agents import Agent
 from runtime.context import SERVER, ContextStore
+from runtime.limits import Limits
+from runtime.logs import set_up
 from runtime.models import FakeModel, Model, ModelSettings
 from runtime.results import result_fields
 from runtime.service.app import create_app
+from runtime.service.approvals import Approvals
 from runtime.service.cases import Cases
 from runtime.service.leases import LeasedSaver
 from runtime.service.store import create_checkpoint_tables, open_pool
 from runtime.signin import ClientSignIn
-from runtime.tools import McpServer
+from runtime.tools import McpServer, Server
 from runtime.tracing import send_traces
 
 
@@ -40,10 +43,15 @@ def build(package: str, lock: dict[str, Any], environment: dict[str, str]) -> tu
     token = sign_in.token if sign_in else None
     store = ContextStore(address, token=token) if address else None
     model = _model(package, part["settings"].MODEL, environment)
-    called = {**servers, **agents, **({SERVER: store} if store else {})}
-    graph = part["graph"].build_graph(part["tools"].McpTools(called), model, saver)
     spec = lock["spec"]
-    cases = Cases(pool, graph, spec["name"], spec["version"], spec["api"], result_fields(lock))
+    called: dict[str, Server] = {**servers, **agents, **({SERVER: store} if store else {})}
+    # The agent has no way to a tool server but through this check.
+    called = Approvals(pool, spec["name"], spec["version"], spec).guard(called)
+    graph = part["graph"].build_graph(part["tools"].McpTools(called), model, saver)
+    cases = Cases(
+        pool, graph, spec["name"], spec["version"], spec["api"], result_fields(lock),
+        limits=Limits.of(spec),
+    )  # fmt: skip
     cases.prepare()
     app = create_app(
         cases,
@@ -103,12 +111,12 @@ def _model(package: str, settings: ModelSettings, environment: dict[str, str]) -
 
 
 if __name__ == "__main__":
-    logging.basicConfig(level=logging.INFO)
+    set_up()
     release = json.loads(Path("release.lock").read_text(encoding="utf-8"))
     send_traces(release["spec"]["name"], release["spec"]["version"])
     app, cases = build(sys.argv[1], release, dict(os.environ))
     host = os.environ.get("HOST", "127.0.0.1")
-    server = uvicorn.Server(uvicorn.Config(app, host=host, port=8000))
+    server = uvicorn.Server(uvicorn.Config(app, host=host, port=8000, log_config=None))
     threading.Thread(target=stop_when_over, args=[cases, server], daemon=True).start()
     stopping = threading.Event()
     workers = [

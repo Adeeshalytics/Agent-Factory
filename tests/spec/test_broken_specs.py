@@ -191,6 +191,12 @@ BROKEN: dict[str, tuple[str, str, str, str]] = {
         'item 2 of "steps" must be a group of keys and values',
     ),
     "bad rate limit": ("60/minute", "60 per minute", "60 per", "60/minute"),
+    "fewer steps than any case needs": (
+        "max_steps: 20",
+        "max_steps: 3",
+        "max_steps",
+        "no case can finish: the shortest way takes",
+    ),
     "zero step limit": ("max_steps: 20", "max_steps: 0", "max_steps", "greater than"),
 }
 # A loop needs two steps that only lead to each other.

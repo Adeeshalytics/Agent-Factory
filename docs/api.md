@@ -12,6 +12,7 @@ Callers use the address of the router, which checks every request before a relea
 | `POST /v1/cases/{id}/cancel` | start | Stop a case |
 | `GET /admin/cases`, `GET /admin/releases` | admin | What is unfinished, and which releases run |
 | `PUT /admin/callbacks/{client}`, `DELETE ...` | admin | Where a client is told about its cases |
+| `GET /admin/audit` | admin | The [audit log](security.md#audit-log) |
 | `GET /admin/dead-letters`, `POST /admin/dead-letters/{id}/replay` | admin | Failed cases and callbacks |
 
 A `POST` on a case is answered with 202 as soon as its job is saved. The case is `running` until the job is done, then
@@ -67,7 +68,8 @@ the snapshot, so they stay the same when the store has newer values.
 - **Documents:** the snapshot has the passages that the client who started the case may read, and the model's citations.
   `citations.dropped` counts those that were not in the passages.
 - **After a crash:** a step that runs again replaces its snapshot, so there is one for each answer of the model.
-- **Personal data:** snapshots hold figures about the customer. Names under `redact` are left out.
+- **Personal data:** snapshots hold figures about the customer. Names under `redact` are
+  [left out](security.md#personal-data).
 
 ## When a worker dies
 
