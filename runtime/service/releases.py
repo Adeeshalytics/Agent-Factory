@@ -7,6 +7,7 @@ from typing import Any
 import httpx
 from fastapi import Response
 
+from runtime.service import audit
 from runtime.service.cases import ELSEWHERE
 from runtime.service.problems import Refused
 from runtime.service.signin import Caller
@@ -54,6 +55,10 @@ class Releases:
                 " WHERE agent = %s AND step IS NOT NULL ORDER BY updated_at, id",
                 [self._agent],
             ).fetchall()
+
+    def audit(self, after: int, case: str | None) -> list[dict[str, Any]]:
+        with self._pool.connection() as db:
+            return audit.read(db, self._agent, after, case)
 
     def current(self) -> str:
         for release in self.all():

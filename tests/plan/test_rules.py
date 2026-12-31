@@ -136,6 +136,15 @@ def forget_case_ref(parts: Parts) -> None:
     parts.returns("open_case").update(properties={}, required=[])
 
 
+def memo(parts: Parts) -> None:
+    parts.state["memo"] = {"type": "string"}
+
+
+def sends_memo(parts: Parts) -> None:
+    memo(parts)
+    parts.takes("open_case")["properties"]["memo"] = {"type": "string"}
+
+
 def searches(collection: str, **more: str) -> Change:
     def change(parts: Parts) -> None:
         parts.spec["context"] = {"documents": {"collection": collection, **more}}
@@ -248,6 +257,7 @@ RULES = {
         [
             (BREAKING, '"analyst_check" needs "sanctions"'),
             (BREAKING, '"open_case" needs "sanctions"'),
+            (BREAKING, 'whoever approves a case at "analyst_check" was not shown "sanctions"'),
             (BEHAVIOUR, 'new step "screen" (code)'),
             (BEHAVIOUR, '"assess" goes to "screen"'),
             (BEHAVIOUR, 'tool open_case: new optional field "sanctions", which is now sent'),
@@ -371,6 +381,7 @@ RULES = {
         severity_required,
         [
             (BREAKING, 'tool open_case: new required field "severity"'),
+            (BREAKING, 'whoever approves a case at "analyst_check" was not shown "severity"'),
             (SAFE, 'state field "severity" added'),
         ],
         MAJOR,
@@ -379,6 +390,32 @@ RULES = {
         lambda parts: parts.takes("open_case")["properties"].update(memo={"type": "string"}),
         [(SAFE, 'tool open_case: new optional field "memo"')],
         MINOR,
+    ),
+    "write sends more than the approval of a paused case showed": Rule(
+        sends_memo,
+        [
+            (BREAKING, 'whoever approves a case at "analyst_check" was not shown "memo"'),
+            (BEHAVIOUR, 'tool open_case: new optional field "memo", which is now sent'),
+        ],
+        MAJOR,
+        before=memo,
+    ),
+    "write sends more, but nobody waits": Rule(
+        sends_memo,
+        [(BEHAVIOUR, 'tool open_case: new optional field "memo", which is now sent')],
+        MAJOR,
+        before=memo,
+        paused={},
+    ),
+    "write sends more, and one has failed after its approval": Rule(
+        sends_memo,
+        [
+            (BREAKING, 'whoever approves a case at "analyst_check" was not shown "memo"'),
+            (BEHAVIOUR, 'tool open_case: new optional field "memo", which is now sent'),
+        ],
+        MAJOR,
+        before=memo,
+        paused={"open_case": 1},
     ),
     "optional input made required": Rule(
         severity_required,

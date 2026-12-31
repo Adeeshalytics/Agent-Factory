@@ -132,6 +132,10 @@ def _graph(spec: AgentSpec) -> Iterator[Issue]:
         if name not in reached:
             yield Issue(("steps", index[name]), f'step "{name}" is never reached')
 
+    if (shortest := _shortest(graph, spec.steps[0].id)) > spec.guardrails.max_steps:
+        at = ("guardrails", "max_steps")
+        yield Issue(at, f"no case can finish: the shortest way takes {shortest} steps")
+
     stuck = [name for name in graph if name in reached and END not in _reachable(graph, name)]
     if stuck:
         names = ", ".join(f'"{name}"' for name in stuck)
@@ -190,6 +194,12 @@ def _path(graph: Graph, start: str, goals: set[str]) -> list[str] | None:
                 came_from[after] = name
                 queue.append(after)
     return None
+
+
+def _shortest(graph: Graph, start: str) -> int:
+    """How many steps a case needs at least. 0 if it can never finish."""
+    ways = [path for name in graph if END in graph[name] and (path := _path(graph, start, {name}))]
+    return min(map(len, ways), default=0)
 
 
 def _reachable(graph: Graph, start: str) -> set[str]:

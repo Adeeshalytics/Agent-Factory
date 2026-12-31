@@ -8,6 +8,9 @@ from langchain_core.runnables import RunnableConfig
 
 from runtime.tracing import span
 
+# How a server recognises a write that is repeated.
+KEY = "idempotency_key"
+
 
 class Server(Protocol):
     """An MCP server, another agent, or something that plays one of them in a test."""

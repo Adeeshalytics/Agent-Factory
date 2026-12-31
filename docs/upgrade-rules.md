@@ -42,6 +42,7 @@ A tool server is shared by both releases, so a change must also suit the old one
 | Change | Verdict |
 | --- | --- |
 | Write tool loses its approval, or is relabelled as a read | Blocked |
+| A write sends a field that whoever approves a paused case was not shown | Breaking: the write [is refused](security.md#writes-need-an-approval) |
 | Tool needs a new input or accepts less, or loses a result | Breaking |
 | Input no longer taken | Warning; breaking if the tool refuses unknown inputs |
 | Write waits for another approval, tool moves to another server, result can hold new values | Warning |

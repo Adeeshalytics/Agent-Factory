@@ -24,6 +24,8 @@ from psycopg.rows import DictRow
 from psycopg.types.json import Json, Jsonb
 
 from runtime.context import Snapshot, asking_for, keeping
+from runtime.limits import Limits, StepLimit, TimeLimit, counting
+from runtime.service import approvals, audit
 from runtime.service.leases import Lease, LeaseLost, held, holding
 from runtime.service.problems import Refused
 from runtime.service.store import Pool, create_tables
@@ -64,6 +66,7 @@ class Cases:
         api: dict[str, Any] | None = None,
         results: Collection[str] = (),
         lease: float = LEASE,
+        limits: Limits = Limits(),  # noqa: B008
     ) -> None:
         self._pool = pool
         self._graph = graph
@@ -74,8 +77,9 @@ class Cases:
         self._results = results
         self._lease = lease
         self._owner = f"{socket.gethostname()}:{os.getpid()}"
-        # Jobs that a thread of this process is working on.
-        self._busy: set[Lease] = set()
+        self._limits = limits
+        # Jobs that a thread of this process is working on: the case, and since when.
+        self._busy: dict[Lease, tuple[str, float]] = {}
         self._waiting = threading.Semaphore(0)
 
     def prepare(self) -> None:
@@ -109,6 +113,7 @@ class Cases:
                 [self._agent, case, first_step, self._release, asked.client],
             )
             self._add_job(db, case, "start", given, None)
+            self._note(db, "case.started", case, client=asked.client)
             return self._accepted(case, first_step)
 
         return self._once(asked, accept)
@@ -119,11 +124,21 @@ class Cases:
             if answer not in allowed:
                 raise Refused(422, f"the answer must be one of: {', '.join(sorted(allowed))}")
 
-        return self._go_on(case, "paused", "answer", answer, check, asked)
+        def keep(db: Connection[DictRow], step: str, state: Any) -> None:
+            shown = state.interrupts[0].value
+            who = (self._agent, self._release, case, step, answer, shown, asked.client)
+            approvals.record(db, *who)
+            self._note(db, "question.answered", case, step=step, answer=answer, client=asked.client)
+
+        return self._go_on(case, "paused", "answer", answer, check, asked, keep)
 
     def retry(self, case: str, asked: Asked = NOBODY) -> dict[str, Any]:
         """Run the step a case failed in once more."""
-        return self._go_on(case, "failed", "retry", None, lambda state: None, asked)
+
+        def keep(db: Connection[DictRow], step: str, state: Any) -> None:
+            self._note(db, "case.retried", case, step=step, client=asked.client)
+
+        return self._go_on(case, "failed", "retry", None, lambda state: None, asked, keep)
 
     def cancel(self, case: str, asked: Asked = NOBODY) -> dict[str, Any]:
         """Stop a case for good. A step that is under way is finished first."""
@@ -133,10 +148,12 @@ class Cases:
             row = self._lock(db, case)
             if row["status"] == "running":
                 self._change(db, case, cancel_requested=True)
+                self._note(db, "cancel.requested", case, client=asked.client)
                 return {**self._accepted(case, row["step"]), "cancelling": True}
             if row["step"] is not None:
                 self._change(db, case, status="cancelled", step=None)
                 self._tell(db, case)
+                self._note(db, "case.cancelled", case, client=asked.client)
             elif row["status"] != "cancelled":
                 raise Refused(409, f"the case is {row['status']} and cannot be cancelled")
             return {**self._accepted(case, None), "status": "cancelled"}
@@ -208,7 +225,7 @@ class Cases:
         case, lease = job["case_id"], Lease(job["id"], job["attempts"])
         if lease.attempt > 1:
             log.warning("case %s was left behind: attempt %d", case, lease.attempt)
-        self._busy.add(lease)
+        self._busy[lease] = (case, time.monotonic())
         try:
             # Whoever started the case, and not who answered a question or tried again.
             reader = asking_for(job["client"] or "")
@@ -218,7 +235,7 @@ class Cases:
         except LeaseLost:
             log.warning("case %s went on without this worker, which was too slow", case)
         finally:
-            self._busy.discard(lease)
+            self._busy.pop(lease, None)
         return True
 
     def work_until(self, stopping: threading.Event) -> None:
@@ -232,7 +249,10 @@ class Cases:
             self._waiting.acquire(timeout=1)
 
     def renew(self) -> None:
-        """Keep the jobs that this process is working on."""
+        """Keep the jobs that this process is working on, except those that take too long."""
+        for lease, (case, since) in list(self._busy.items()):
+            if time.monotonic() - since > self._limits.max_seconds:
+                self._give_up(case, lease)
         if held := list(self._busy):
             with self._pool.connection() as db:
                 db.execute(
@@ -294,6 +314,7 @@ class Cases:
                 if after is not None:
                     self._replace(db, after, states[after], take_cases)
             self._set_state(db, self._release, "open")
+            self._note(db, "release.opened", None, after=after if current == after else None)
 
     def is_over(self) -> bool:
         """Whether this release has been replaced and has no case left to finish."""
@@ -348,6 +369,7 @@ class Cases:
         given: Any,
         check: Callable[[Any], None],
         asked: Asked,
+        keep: Callable[[Connection[DictRow], str, Any], None],
     ) -> dict[str, Any]:
         """Accept a job for a waiting case, so that nobody else can move it."""
         # Before the transaction, which would otherwise hold one connection and wait for another.
@@ -376,6 +398,7 @@ class Cases:
             check(state)
             self._change(db, case, status="running", reason=None)
             self._add_job(db, case, kind, given, _checkpoint(state))
+            keep(db, step, state)
             return self._accepted(case, step)
 
         return self._once(asked, accept)
@@ -417,6 +440,10 @@ class Cases:
             ).format(columns),
             [*values.values(), self._agent, case],
         )
+
+    def _note(self, db: Connection[DictRow], kind: str, case: str | None, **about: Any) -> None:
+        """Add to the audit log. The last thing in a transaction, because others wait for it."""
+        audit.write(db, self._agent, kind, self._release, case=case, **about)
 
     def _tell(self, db: Connection[DictRow], case: str) -> None:
         """Write down that the case has changed, for the router to send to whoever started it.
@@ -500,12 +527,18 @@ class Cases:
                     return None
                 if self._is_cancelled(case):
                     return None
-                for _ in self._graph.stream(
-                    given, _config(case), stream_mode="updates", durability="sync"
-                ):
-                    # The next step has not begun yet.
-                    if self._is_cancelled(case):
-                        break
+                taken = max(0, (state.metadata or {}).get("step", 0))
+                self._check_steps(case, taken)
+                with counting(self._tokens_left(case), lambda n: self._spend(case, n)):
+                    for update in self._graph.stream(
+                        given, _config(case), stream_mode="updates", durability="sync"
+                    ):
+                        # The next step has not begun yet.
+                        if self._is_cancelled(case):
+                            break
+                        if "__interrupt__" not in update:
+                            taken += 1
+                            self._check_steps(case, taken)
         except LeaseLost:
             raise
         except Exception as error:
@@ -513,6 +546,38 @@ class Cases:
             log.exception("case %s failed", case)
             return type(error).__name__
         return None
+
+    def _check_steps(self, case: str, taken: int) -> None:
+        if taken >= self._limits.max_steps and _next(self._graph.get_state(_config(case))):
+            raise StepLimit(f"{taken} steps")
+
+    def _tokens_left(self, case: str) -> int:
+        with self._pool.connection() as db:
+            row = db.execute(
+                "SELECT tokens FROM cases WHERE agent = %s AND id = %s", [self._agent, case]
+            ).fetchone()
+        return self._limits.max_tokens - (row["tokens"] if row else 0)
+
+    def _spend(self, case: str, tokens: int) -> None:
+        """Without a look at the lease: a slow worker has used them as well."""
+        with self._pool.connection() as db:
+            db.execute(
+                "UPDATE cases SET tokens = tokens + %s WHERE agent = %s AND id = %s",
+                [tokens, self._agent, case],
+            )
+
+    def _give_up(self, case: str, lease: Lease) -> None:
+        """Fail a case whose step hangs. A thread cannot be stopped, but it can lose its job."""
+        self._busy.pop(lease, None)
+        with self._pool.connection() as db:
+            taken = db.execute(
+                "UPDATE jobs SET attempts = attempts + 1 WHERE id = %s AND attempts = %s"
+                " RETURNING attempts",
+                [lease.job, lease.attempt],
+            ).fetchone()
+        if taken is not None:
+            log.warning("case %s worked for too long", case)
+            self._settle(case, TimeLimit.__name__, Lease(lease.job, taken["attempts"]))
 
     def _keep_snapshot(self, case: str, step: str, number: int, snapshot: Snapshot) -> None:
         """If the step runs again after a crash, what it saw then replaces this."""
@@ -561,6 +626,7 @@ class Cases:
             self._change(db, case, status=status, step=step, reason=reason, result=Jsonb(result))
             db.execute("DELETE FROM jobs WHERE agent = %s AND case_id = %s", [self._agent, case])
             self._tell(db, case)
+            self._note(db, f"case.{status}", case, step=step, reason=reason)
 
     @staticmethod
     def _sees(state: Any, step: str | None) -> bool:

@@ -1,6 +1,6 @@
 apiVersion: agent/v1
 name: sanctions-check
-version: 1.0.2
+version: 1.0.3
 description: Compares the name of a customer with a sanctions list.
 
 model:

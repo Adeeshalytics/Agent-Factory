@@ -1,0 +1,175 @@
+{
+  "code": {
+    "extensions/fake_model.py": "sha256:c0a00ad1609d2f6894688f4dc9be3f643c05ff684fe3896d1a2fc8a52a431e81",
+    "extensions/names.py": "sha256:d132eaf23617ed928da3b19355c125ae679ad975d00e7361330b66551a0f209b",
+    "generator": "sha256:56b90f201324fc2f99dedd88f9f98bb65dad0956260711f4b45349cbfd90f376",
+    "runtime": "sha256:b56c35f849f9d141cd3697eff8e01e2a96a61895ccc10cf772d0595bc35a2faf"
+  },
+  "features": {},
+  "format": "release/v1",
+  "hash": "sha256:c803e7506f72ea391e1b87c279fb922c5c31239aee9a8d82eecfdf6da389f784",
+  "packages": {
+    "langchain-core": "1.9.7",
+    "langchain-openai": "1.8.11",
+    "langgraph": "1.3.6",
+    "langgraph-checkpoint": "4.4.2",
+    "langgraph-checkpoint-postgres": "3.3.0",
+    "mcp": "2.4.1",
+    "psycopg": "3.3.11",
+    "pydantic": "2.14.4"
+  },
+  "spec": {
+    "api": {
+      "rate_limit": "6000/minute",
+      "scopes": {
+        "approve": "cases.approve",
+        "start": "cases.write"
+      }
+    },
+    "api_version": "agent/v1",
+    "context": {
+      "documents": null,
+      "features": []
+    },
+    "description": "Compares the name of a customer with a sanctions list.",
+    "guardrails": {
+      "max_steps": 10,
+      "max_tokens": 8000,
+      "redact": []
+    },
+    "model": {
+      "name": "none",
+      "provider": "fake",
+      "temperature": 0.0
+    },
+    "moves": {},
+    "name": "sanctions-check",
+    "prompts": {},
+    "start": "search",
+    "state": {
+      "customer": {
+        "default": null,
+        "required": true,
+        "type": "object",
+        "values": null
+      },
+      "entries": {
+        "default": null,
+        "required": false,
+        "type": "array",
+        "values": null
+      },
+      "sanctions": {
+        "default": null,
+        "required": false,
+        "type": "enum",
+        "values": [
+          "clear",
+          "match",
+          "possible"
+        ]
+      }
+    },
+    "steps": {
+      "compare": {
+        "function": "names.compare",
+        "id": "compare",
+        "next": "end",
+        "output": [
+          "sanctions"
+        ],
+        "type": "code"
+      },
+      "search": {
+        "id": "search",
+        "next": "compare",
+        "type": "tools",
+        "use": [
+          "search_list"
+        ]
+      }
+    },
+    "tools": {
+      "search_list": {
+        "access": "read",
+        "approval": null,
+        "name": "search_list",
+        "server": "sanctions-list"
+      }
+    },
+    "version": "1.0.3"
+  },
+  "tools": {
+    "search_list": {
+      "description": "Every entry with a word like one in the name. Whether it is the same person is not said.",
+      "inputSchema": {
+        "$defs": {
+          "Customer": {
+            "properties": {
+              "name": {
+                "maxLength": 500,
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [
+              "name"
+            ],
+            "title": "Customer",
+            "type": "object"
+          }
+        },
+        "properties": {
+          "customer": {
+            "$ref": "#/$defs/Customer"
+          }
+        },
+        "required": [
+          "customer"
+        ],
+        "type": "object"
+      },
+      "name": "search_list",
+      "outputSchema": {
+        "$defs": {
+          "Entry": {
+            "properties": {
+              "also_known_as": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "name": {
+                "type": "string"
+              },
+              "reference": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "reference",
+              "name",
+              "also_known_as"
+            ],
+            "title": "Entry",
+            "type": "object"
+          }
+        },
+        "properties": {
+          "entries": {
+            "items": {
+              "$ref": "#/$defs/Entry"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "entries"
+        ],
+        "title": "EntriesFound",
+        "type": "object"
+      }
+    }
+  }
+}

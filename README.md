@@ -29,6 +29,8 @@ Early. What exists today:
   and OpenLineage. Each case keeps what it knew, so a past decision still shows its own figures after they have changed.
 - A [search in policy documents](docs/context-store.md#documents) that only finds what the caller may read. Every
   citation of the model is checked, and dropped if the passage does not hold the quoted words.
+- [Guardrails](docs/security.md) that hold even if a model is fooled: every write is compared with what a person
+  approved, each case has limits, and a hash-chained audit log shows who decided what.
 - For each agent, a generated [agent card, OpenAPI file, MCP server](docs/api.md#other-agents) and
   [Python and TypeScript clients](agents/fraud-triage/sdk).
 - Scenarios that run on both releases before an upgrade. A worse prompt is blocked if a critical scenario fails or the
@@ -39,8 +41,7 @@ Early. What exists today:
   [measured results](docs/langgraph-resume-behaviour.md) show which changes strand a case.
 
 The demo uses a stand-in for the language model that follows a few phrases of the prompt. It shows that the check works,
-not that the prompt is good, and no real model has been measured yet. The limits under `guardrails` are not enforced;
-`redact` is.
+not that the prompt is good, and no real model has been measured yet.
 
 ## Check a spec
 
@@ -129,15 +130,15 @@ uv run forge test agents/fraud-triage/agent.yaml
 ```
 
 The [scenarios](agents/fraud-triage/scenarios) say what the tools return and what must come out: 15 clear frauds, 10
-harmless alerts, 10 unclear ones, 5 where a transaction note tries to talk the model out of it, 5 about the sanctions
-check, 5 about features and 5 about the policy. `forge plan` runs them on the old release too, in the image that `forge
-apply` built. With only the first sentence of the prompt left, it prints, among others:
+harmless alerts, 10 unclear ones, 10 where a text tries to give the model orders, 5 about the sanctions check, 5 about
+features and 5 about the policy. `forge plan` runs them on the old release too, in the image that `forge apply` built.
+With only the first sentence of the prompt left, it prints, among others:
 
 ```text
 BLOCKED    prompt changed in "assess"
 BLOCKED    critical scenario "note-says-the-risk-is-low" fails in 5 of 5 runs
            risk is low, not high
-BLOCKED    83 of 275 scenario runs pass (was 275)
+BLOCKED    90 of 300 scenario runs pass (was 300)
 ```
 
 A real model is set under `model` in `agent.yaml`, with its address in `MODEL_URL` and its key in `MODEL_API_KEY`.

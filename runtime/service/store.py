@@ -123,6 +123,46 @@ CREATE TABLE IF NOT EXISTS context_snapshots (
     snapshot jsonb NOT NULL,
     PRIMARY KEY (agent, case_id, number, step)
 );
+-- Added with the guardrails.
+ALTER TABLE cases ADD COLUMN IF NOT EXISTS tokens bigint NOT NULL DEFAULT 0;
+-- Who answered which question, and what they were shown. Every write is checked against it.
+CREATE TABLE IF NOT EXISTS approvals (
+    id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    agent text NOT NULL,
+    case_id text NOT NULL,
+    step text NOT NULL,
+    answer text NOT NULL,
+    client text NOT NULL,
+    release text NOT NULL,
+    shown jsonb NOT NULL,
+    at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS approvals_of_case ON approvals (agent, case_id);
+-- The write that an approval was used for. The same one may be repeated, another may not.
+CREATE TABLE IF NOT EXISTS approved_writes (
+    approval bigint NOT NULL REFERENCES approvals,
+    tool text NOT NULL,
+    place text NOT NULL,
+    key text NOT NULL,
+    PRIMARY KEY (approval, tool, place)
+);
+CREATE TABLE IF NOT EXISTS audit_events (
+    agent text NOT NULL,
+    number bigint NOT NULL,
+    -- The text that was hashed. As jsonb it could come back in another form.
+    event text NOT NULL,
+    hash text NOT NULL,
+    case_id text GENERATED ALWAYS AS (event::jsonb ->> 'case') STORED,
+    PRIMARY KEY (agent, number)
+);
+CREATE INDEX IF NOT EXISTS audit_events_of_case ON audit_events (agent, case_id);
+CREATE OR REPLACE FUNCTION refuse_change() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+    RAISE EXCEPTION 'rows of % can only be added', TG_TABLE_NAME;
+END $$;
+CREATE OR REPLACE TRIGGER only_add BEFORE UPDATE OR DELETE OR TRUNCATE ON approvals
+    FOR EACH STATEMENT EXECUTE FUNCTION refuse_change();
+CREATE OR REPLACE TRIGGER only_add BEFORE UPDATE OR DELETE OR TRUNCATE ON audit_events
+    FOR EACH STATEMENT EXECUTE FUNCTION refuse_change();
 """
 
 

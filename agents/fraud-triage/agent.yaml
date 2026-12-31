@@ -1,6 +1,6 @@
 apiVersion: agent/v1
 name: fraud-triage
-version: 2.3.0
+version: 2.4.0
 description: Rates the risk of a fraud alert and opens a case at the bank if an analyst agrees.
 
 model:
