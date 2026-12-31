@@ -1,0 +1,4 @@
+apiVersion: v2
+name: release
+description: One release of an agent. forge apply gives every value.
+version: 1.0.0

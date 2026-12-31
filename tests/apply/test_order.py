@@ -6,7 +6,7 @@ from typing import Any
 import pytest
 
 from forge.apply.agent import AgentError, AgentRefused
-from forge.apply.compose import DeployError
+from forge.apply.images import DeployError
 from forge.apply.upgrade import (
     ApplyError,
     NewPlanNeeded,

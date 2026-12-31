@@ -1,0 +1,93 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ required "forge apply sets the values" .Values.agent }}
+  labels: {{- include "selector" . | nindent 4 }}
+spec:
+  replicas: {{ .Values.replicas }}
+  selector:
+    matchLabels: {{- include "selector" . | nindent 6 }}
+  strategy:
+    rollingUpdate: {maxUnavailable: 0, maxSurge: 1}
+  template:
+    metadata:
+      labels: {{- include "selector" . | nindent 8 }}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 60
+      securityContext: {{- include "pod-security" . | nindent 8 }}
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels: {{- include "selector" . | nindent 14 }}
+      containers:
+        - name: router
+          image: {{ .Values.image }}
+          command: [.venv/bin/python, -m, runtime.service.router]
+          securityContext: {{- include "container-security" . | nindent 12 }}
+          env:
+            {{- range $name, $value := .Values.environment }}
+            - {name: {{ $name }}, value: {{ $value | quote }}}
+            {{- end }}
+            - name: DATABASE_URL
+              valueFrom: {secretKeyRef: {name: {{ .Values.secret }}, key: database-url}}
+            - name: REDIS_URL
+              valueFrom: {secretKeyRef: {name: {{ .Values.secret }}, key: redis-url}}
+            - name: ADMIN_TOKEN
+              valueFrom: {secretKeyRef: {name: {{ .Values.secret }}, key: admin-token}}
+            {{- if .Values.environment.OTEL_EXPORTER_OTLP_ENDPOINT }}
+            - name: OTEL_EXPORTER_OTLP_HEADERS
+              valueFrom: {secretKeyRef: {name: {{ .Values.secret }}, key: otlp-headers, optional: true}}
+            {{- end }}
+          ports:
+            - {name: http, containerPort: 8000}
+          startupProbe:
+            httpGet: {path: /health, port: http}
+            periodSeconds: 2
+            failureThreshold: 45
+          readinessProbe:
+            httpGet: {path: /health, port: http}
+            periodSeconds: 5
+            timeoutSeconds: 5
+          livenessProbe:
+            httpGet: {path: /health, port: http}
+            periodSeconds: 15
+            timeoutSeconds: 10
+            failureThreshold: 4
+          lifecycle:
+            # Until nobody sends it requests any more.
+            preStop: {sleep: {seconds: 3}}
+          resources: {{- toYaml .Values.resources | nindent 12 }}
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: tmp
+          emptyDir: {sizeLimit: 64Mi}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ .Values.agent }}
+  labels: {{- include "selector" . | nindent 4 }}
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels: {{- include "selector" . | nindent 6 }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ .Values.agent }}
+  labels: {{- include "selector" . | nindent 4 }}
+spec:
+  type: {{ .Values.service.type }}
+  selector: {{- include "selector" . | nindent 4 }}
+  ports:
+    - port: 8000
+      targetPort: http
+      {{- with .Values.service.nodePort }}
+      nodePort: {{ . }}
+      {{- end }}

@@ -14,7 +14,7 @@ from forge.apply.agent import AgentError, AgentRefused
 from forge.lock.release import LockError, Release, current, lock_path, read_lock
 from forge.plan.check import Plan, compare
 
-FORMAT = "plan/v3"
+FORMAT = "plan/v4"
 
 Tell = Callable[[str], None]
 
@@ -65,6 +65,8 @@ class SavedPlan:
     needs_a_look: bool
     # Whether the old release stays to finish its cases.
     side_by_side: bool = False
+    # Whether the agent runs in Kubernetes, and not in Docker Compose.
+    kubernetes: bool = False
 
     def write(self, path: Path) -> None:
         text = json.dumps({"format": FORMAT, **vars(self)}, indent=2, ensure_ascii=False)

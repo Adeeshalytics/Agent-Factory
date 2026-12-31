@@ -1,0 +1,90 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "name" . }}
+  labels: {{- include "selector" . | nindent 4 }}
+  annotations:
+    agent-factory/release: {{ required "forge apply sets the values" .Values.release | quote }}
+spec:
+  # Only at the start, because a release is installed once. After that the autoscaler decides, and 0
+  # means that the release is over.
+  replicas: {{ .Values.scaling.min }}
+  selector:
+    matchLabels: {{- include "selector" . | nindent 6 }}
+  strategy:
+    rollingUpdate: {maxUnavailable: 0, maxSurge: 1}
+  template:
+    metadata:
+      labels:
+        {{- include "selector" . | nindent 8 }}
+        {{- range .Values.uses }}
+        # Lets the pod in at this tool server.
+        agent-factory/uses-{{ . }}: "true"
+        {{- end }}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      # A case that is running gets a minute to reach its next checkpoint.
+      terminationGracePeriodSeconds: 60
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        seccompProfile: {type: RuntimeDefault}
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels: {{- include "selector" . | nindent 14 }}
+      containers:
+        - name: agent
+          image: {{ .Values.image }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          env:
+            {{- range $name, $value := .Values.environment }}
+            - {name: {{ $name }}, value: {{ $value | quote }}}
+            {{- end }}
+            - name: DATABASE_URL
+              valueFrom: {secretKeyRef: {name: {{ .Values.secret }}, key: database-url}}
+            - name: ADMIN_TOKEN
+              valueFrom: {secretKeyRef: {name: {{ .Values.secret }}, key: admin-token}}
+            {{- if .Values.signsIn }}
+            - name: OAUTH_CLIENT_SECRET
+              valueFrom: {secretKeyRef: {name: {{ .Values.secret }}, key: oauth-client-secret}}
+            {{- end }}
+            {{- if .Values.environment.MODEL_URL }}
+            - name: MODEL_API_KEY
+              valueFrom: {secretKeyRef: {name: {{ .Values.secret }}, key: model-api-key, optional: true}}
+            {{- end }}
+            {{- if .Values.environment.OTEL_EXPORTER_OTLP_ENDPOINT }}
+            - name: OTEL_EXPORTER_OTLP_HEADERS
+              valueFrom: {secretKeyRef: {name: {{ .Values.secret }}, key: otlp-headers, optional: true}}
+            {{- end }}
+          ports:
+            - {name: http, containerPort: 8000}
+          startupProbe:
+            httpGet: {path: /health, port: http}
+            periodSeconds: 2
+            failureThreshold: 45
+          readinessProbe:
+            httpGet: {path: /health, port: http}
+            periodSeconds: 5
+            timeoutSeconds: 5
+          livenessProbe:
+            httpGet: {path: /health, port: http}
+            periodSeconds: 15
+            timeoutSeconds: 10
+            failureThreshold: 4
+          lifecycle:
+            # Until nobody sends it requests any more.
+            preStop: {sleep: {seconds: 3}}
+          resources: {{- toYaml .Values.resources | nindent 12 }}
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: tmp
+          emptyDir: {sizeLimit: 64Mi}

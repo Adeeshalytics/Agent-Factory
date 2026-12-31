@@ -1,0 +1,81 @@
+# A small Kubernetes cluster on this computer, with the registry it gets its images from.
+# Its ports are below those that Windows and Linux give to outgoing connections.
+name: agentfactory-cluster
+
+services:
+  registry:
+    image: registry:3.1.5
+    ports:
+      - "127.0.0.1:28500:5000"
+    healthcheck:
+      test: [CMD, wget, -q, --spider, "http://127.0.0.1:5000/v2/"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  cluster:
+    image: rancher/k3s:v1.36.8-k3s1
+    # The port is the same inside, so that the address in k3s.yaml is right outside too.
+    command: [server, --https-listen-port=28443, --disable=traefik]
+    privileged: true
+    tmpfs: [/run, /var/run]
+    configs:
+      - source: registries
+        target: /etc/rancher/k3s/registries.yaml
+    ports:
+      - "127.0.0.1:28443:28443"
+      # Sign-in, the fraud agent and the sanctions agent
+      - "127.0.0.1:28190:30090"
+      - "127.0.0.1:28200:30100"
+      - "127.0.0.1:28201:30101"
+      # The fraud agent of the tests
+      - "127.0.0.1:28202:30102"
+    healthcheck:
+      test: [CMD-SHELL, "kubectl get nodes | grep -q ' Ready' && kubectl -n kube-system rollout status deployment/coredns --timeout=1s"]
+      interval: 3s
+      timeout: 5s
+      retries: 60
+    depends_on:
+      registry:
+        condition: service_healthy
+
+  # Only built and pushed here. They run in the cluster.
+  mock-bank:
+    image: 127.0.0.1:28500/agent-factory/mock-bank
+    build: ../../services/mock-bank
+    profiles: [images]
+  bank-tools:
+    image: 127.0.0.1:28500/agent-factory/bank-tools
+    build:
+      context: ../..
+      dockerfile: services/bank-tools/Dockerfile
+    profiles: [images]
+  sanctions-list:
+    image: 127.0.0.1:28500/agent-factory/sanctions-list
+    build:
+      context: ../..
+      dockerfile: services/sanctions-list/Dockerfile
+    profiles: [images]
+  # The cluster does not have to download what Docker has already.
+  postgres:
+    image: 127.0.0.1:28500/agent-factory/postgres
+    build:
+      dockerfile_inline: FROM pgvector/pgvector:pg17
+    profiles: [images]
+  redis:
+    image: 127.0.0.1:28500/agent-factory/redis
+    build:
+      dockerfile_inline: FROM redis:7.4-alpine
+    profiles: [images]
+  keycloak:
+    image: 127.0.0.1:28500/agent-factory/keycloak
+    build:
+      dockerfile_inline: FROM quay.io/keycloak/keycloak:26.8.4
+    profiles: [images]
+
+configs:
+  registries:
+    content: |
+      mirrors:
+        "127.0.0.1:28500":
+          endpoint: ["http://registry:5000"]

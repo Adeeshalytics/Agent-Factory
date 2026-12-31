@@ -1,0 +1,20 @@
+# Where this agent runs with forge plan --kubernetes. It holds no secrets.
+context: agent-factory
+namespace: agents
+registry: 127.0.0.1:28500
+secret: sanctions-check
+
+database: {port: 5432, pods: {app: postgres}}
+redis: {port: 6379, pods: {app: redis}}
+sign_in:
+  issuer: http://127.0.0.1:28190/realms/agents
+  token_url: http://keycloak:8080/realms/agents/protocol/openid-connect/token
+  keys_url: http://keycloak:8080/realms/agents/protocol/openid-connect/certs
+  client: sanctions-check
+  audience: sanctions-check
+  pods: {app: keycloak}
+
+tools:
+  sanctions-list: {url: "http://sanctions-list:8000/mcp", pods: {app: sanctions-list}}
+
+service: {type: NodePort, node_port: 30101}

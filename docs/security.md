@@ -54,8 +54,9 @@ It exits with 2 if the chain is broken. `GET /admin/audit?after=0` gives the ent
 
 ## What this does not cover
 
-- **Direct access to a tool server.** The bank's tools need no sign-in, so only the agents may reach them on the
-  network.
+- **Direct access to a tool server.** The bank's tools need no sign-in. In Kubernetes, [network
+  rules](kubernetes.md#network-rules) let in only the releases that use them. In Docker Compose every container can
+  reach them.
 - **Whoever owns the database** can remove the protection and write the whole log anew. Only an end that was kept
   somewhere else shows that. The check of a write relies on the same database.
 - **The person behind a client.** An approval names the client that signed in.

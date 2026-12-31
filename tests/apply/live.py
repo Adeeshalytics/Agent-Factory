@@ -96,8 +96,8 @@ class Demo:
 class Caller:
     """A client that signs in at the real Keycloak."""
 
-    def __init__(self, url: str, name: str) -> None:
-        self._sign_in = ClientSignIn(TOKEN_URL, name, f"local-{name}")
+    def __init__(self, url: str, name: str, token_url: str = TOKEN_URL) -> None:
+        self._sign_in = ClientSignIn(token_url, name, f"local-{name}")
         self._http = httpx.Client(base_url=url, timeout=60)
 
     def _headers(self) -> dict[str, str]:

@@ -31,6 +31,8 @@ Early. What exists today:
   citation of the model is checked, and dropped if the passage does not hold the quoted words.
 - [Guardrails](docs/security.md) that hold even if a model is fooled: every write is compared with what a person
   approved, each case has limits, and a hash-chained audit log shows who decided what.
+- [Helm charts](docs/kubernetes.md) with network rules that follow from `agent.yaml`: a release reaches only what it
+  uses. One test upgrades an agent with waiting cases in a real cluster.
 - For each agent, a generated [agent card, OpenAPI file, MCP server](docs/api.md#other-agents) and
   [Python and TypeScript clients](agents/fraud-triage/sdk).
 - Scenarios that run on both releases before an upgrade. A worse prompt is blocked if a critical scenario fails or the
@@ -214,11 +216,12 @@ Do the same with `sanctions-check` to see how the fraud agent does without it.
 
 ## Run the tests
 
-Needs Docker and [uv](https://docs.astral.sh/uv/). The test of the TypeScript client is skipped without Node.js 24.
+Needs Docker, [Helm](https://helm.sh) 4 and [uv](https://docs.astral.sh/uv/). The test of the TypeScript client is
+skipped without Node.js 24.
 
 ```sh
 docker compose up -d --build --wait
-uv run pytest --ignore tests/context
+uv run pytest --ignore tests/context --ignore tests/kubernetes
 ```
 
 With the context store, which takes about 1.5 GB of memory more:
@@ -229,6 +232,13 @@ uv run pytest tests/context
 cd context-store
 uv run python -m context_store.models   # 58 MB, once
 uv run pytest
+```
+
+In a local Kubernetes cluster, which takes about 3 GB of memory:
+
+```sh
+sh deploy/cluster/up.sh
+uv run pytest tests/kubernetes
 ```
 
 PostgreSQL listens on port 55432, Redis on 56379, the MCP servers on 58001 and 58002, the mock bank on 58080 and
