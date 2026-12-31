@@ -1,0 +1,57 @@
+{{ include "service" (dict "name" "mock-bank" "port" 8080) }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mock-bank
+spec:
+  selector:
+    matchLabels: {app: mock-bank}
+  template:
+    metadata:
+      labels: {app: mock-bank}
+    spec:
+      {{- include "pod-security" 1000 | nindent 6 }}
+      containers:
+        - name: mock-bank
+          image: {{ .Values.registry }}/agent-factory/mock-bank
+          # Always the one that was pushed last.
+          imagePullPolicy: Always
+          securityContext: {{- include "container-security" . | nindent 12 }}
+          env:
+            - {name: CALLBACK_SECRET, value: local-callback-secret-0123456789}
+          readinessProbe:
+            httpGet: {path: /health, port: 8080}
+            periodSeconds: 2
+            failureThreshold: 60
+{{- range $name, $environment := dict "bank-tools" (dict "BANK_URL" "http://mock-bank:8080") "sanctions-list" dict }}
+---
+{{ include "service" (dict "name" $name "port" 8000) }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+spec:
+  selector:
+    matchLabels: {app: {{ $name }}}
+  template:
+    metadata:
+      labels: {app: {{ $name }}}
+    spec:
+      {{- include "pod-security" 1000 | nindent 6 }}
+      containers:
+        - name: {{ $name }}
+          image: {{ $.Values.registry }}/agent-factory/{{ $name }}
+          imagePullPolicy: Always
+          securityContext: {{- include "container-security" . | nindent 12 }}
+          env:
+            - {name: HOST, value: 0.0.0.0}
+            {{- range $key, $value := $environment }}
+            - {name: {{ $key }}, value: {{ $value | quote }}}
+            {{- end }}
+          readinessProbe:
+            tcpSocket: {port: 8000}
+            periodSeconds: 2
+            failureThreshold: 30
+{{- end }}

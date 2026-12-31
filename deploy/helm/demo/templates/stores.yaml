@@ -1,0 +1,71 @@
+{{ include "service" (dict "name" "postgres" "port" 5432) }}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: postgres
+spec:
+  accessModes: [ReadWriteOnce]
+  resources: {requests: {storage: 1Gi}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: postgres
+spec:
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app: postgres}
+  template:
+    metadata:
+      labels: {app: postgres}
+    spec:
+      {{- include "pod-security" 999 | nindent 6 }}
+      containers:
+        - name: postgres
+          image: {{ .Values.registry }}/agent-factory/postgres
+          imagePullPolicy: Always
+          securityContext: {{- include "container-security" . | nindent 12 }}
+          env:
+            - {name: POSTGRES_PASSWORD, value: postgres}
+            - {name: POSTGRES_DB, value: agent}
+            - {name: PGDATA, value: /data/pgdata}
+          readinessProbe:
+            # TCP, because the socket answers before first-run setup has finished
+            exec: {command: [pg_isready, -h, 127.0.0.1, -U, postgres, -d, agent]}
+            periodSeconds: 2
+            failureThreshold: 60
+          volumeMounts:
+            - {name: data, mountPath: /data}
+            - {name: run, mountPath: /var/run/postgresql}
+      volumes:
+        - name: data
+          persistentVolumeClaim: {claimName: postgres}
+        - name: run
+          emptyDir: {}
+---
+{{ include "service" (dict "name" "redis" "port" 6379) }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: redis
+spec:
+  selector:
+    matchLabels: {app: redis}
+  template:
+    metadata:
+      labels: {app: redis}
+    spec:
+      {{- include "pod-security" 999 | nindent 6 }}
+      containers:
+        - name: redis
+          image: {{ .Values.registry }}/agent-factory/redis
+          imagePullPolicy: Always
+          command: [redis-server, --save, "", --maxmemory, 64mb, --maxmemory-policy, volatile-ttl]
+          workingDir: /tmp
+          securityContext: {{- include "container-security" . | nindent 12 }}
+          readinessProbe:
+            exec: {command: [redis-cli, ping]}
+            periodSeconds: 2
+            failureThreshold: 30

@@ -1,0 +1,6 @@
+registry: 127.0.0.1:28500
+# Tokens name this address as their issuer. It has to lead to Keycloak from outside the cluster.
+signInUrl: http://127.0.0.1:28190
+signInNodePort: 30090
+# services/keycloak/realm.json, given with --set-file.
+realm: ""

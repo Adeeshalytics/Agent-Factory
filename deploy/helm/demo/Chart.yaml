@@ -1,0 +1,4 @@
+apiVersion: v2
+name: demo
+description: The services around the demo agents, with secrets that everybody knows. For local use only.
+version: 1.0.0

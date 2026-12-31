@@ -1,0 +1,18 @@
+# forge apply sets everything above replicas, from kubernetes.yaml.
+agent: ""
+image: ""
+secret: ""
+environment: {}
+egress: []
+# The way to the database, for the job that scales down releases which are over.
+database: {}
+service: {type: ClusterIP, nodePort: null}
+
+replicas: 2
+resources:
+  requests: {cpu: 50m, memory: 128Mi}
+  limits: {cpu: "1", memory: 512Mi}
+retire:
+  schedule: "*/5 * * * *"
+# Where the cluster's own API answers, as {cidr, port}. Found by itself if helm may ask the cluster.
+clusterApi: []

@@ -1,0 +1,108 @@
+{{- /* A release ends itself after its last case, and a Deployment would start it again and again. */ -}}
+{{- $api := .Values.clusterApi }}
+{{- if not $api }}
+  {{- $found := lookup "discovery.k8s.io/v1" "EndpointSlice" "default" "kubernetes" }}
+  {{- $service := lookup "v1" "Service" "default" "kubernetes" }}
+  {{- if $service }}
+    {{- $api = list (dict "cidr" (printf "%s/32" $service.spec.clusterIP) "port" 443) }}
+  {{- end }}
+  {{- if $found }}
+    {{- range $found.endpoints }}
+      {{- range .addresses }}
+        {{- $api = append $api (dict "cidr" (printf "%s/32" .) "port" (index $found.ports 0).port) }}
+      {{- end }}
+    {{- end }}
+  {{- end }}
+{{- end }}
+{{- $name := printf "%s-retire" .Values.agent }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $name }}
+  labels: {{- include "retire" . | nindent 4 }}
+data:
+  retire.py: {{- .Files.Get "files/retire.py" | toYaml | nindent 4 }}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ $name }}
+  labels: {{- include "retire" . | nindent 4 }}
+spec:
+  schedule: {{ .Values.retire.schedule | quote }}
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 1
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      activeDeadlineSeconds: 120
+      template:
+        metadata:
+          labels: {{- include "retire" . | nindent 12 }}
+        spec:
+          serviceAccountName: {{ $name }}
+          enableServiceLinks: false
+          restartPolicy: Never
+          securityContext: {{- include "pod-security" . | nindent 12 }}
+          containers:
+            - name: retire
+              image: {{ .Values.image }}
+              command: [.venv/bin/python, /retire/retire.py]
+              securityContext: {{- include "container-security" . | nindent 16 }}
+              env:
+                - {name: AGENT, value: {{ .Values.agent }}}
+                - name: DATABASE_URL
+                  valueFrom: {secretKeyRef: {name: {{ .Values.secret }}, key: database-url}}
+              resources:
+                requests: {cpu: 50m, memory: 64Mi}
+                limits: {cpu: 500m, memory: 256Mi}
+              volumeMounts:
+                - {name: script, mountPath: /retire, readOnly: true}
+          volumes:
+            - name: script
+              configMap: {name: {{ $name }}}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $name }}
+  labels: {{- include "retire" . | nindent 4 }}
+---
+# The only access to the cluster that anything here has.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $name }}
+  labels: {{- include "retire" . | nindent 4 }}
+rules:
+  - {apiGroups: [apps], resources: [deployments], verbs: [list]}
+  - {apiGroups: [apps], resources: [deployments/scale], verbs: [patch]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $name }}
+  labels: {{- include "retire" . | nindent 4 }}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: {{ $name }}}
+subjects:
+  - {kind: ServiceAccount, name: {{ $name }}, namespace: {{ .Release.Namespace }}}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $name }}
+  labels: {{- include "retire" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels: {{- include "retire" . | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  egress:
+    {{- include "dns" . | nindent 4 }}
+    - {{- toYaml .Values.database | nindent 6 }}
+    {{- range required "helm may not ask the cluster where its API is: set clusterApi" $api }}
+    - to:
+        - ipBlock: {cidr: {{ .cidr }}}
+      ports:
+        - {port: {{ .port }}, protocol: TCP}
+    {{- end }}

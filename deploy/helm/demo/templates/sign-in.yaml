@@ -1,0 +1,47 @@
+{{ include "service" (dict "name" "keycloak" "port" 8080 "nodePort" .Values.signInNodePort) }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: keycloak-realm
+data:
+  realm.json: {{ required "add --set-file realm=services/keycloak/realm.json" .Values.realm | quote }}
+---
+# In development mode, with secrets that are in the realm file.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: keycloak
+spec:
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app: keycloak}
+  template:
+    metadata:
+      labels: {app: keycloak}
+      annotations:
+        realm: {{ .Values.realm | sha256sum }}
+    spec:
+      {{- include "pod-security" 1000 | nindent 6 }}
+      containers:
+        - name: keycloak
+          image: {{ .Values.registry }}/agent-factory/keycloak
+          imagePullPolicy: Always
+          args: [start-dev, --import-realm]
+          securityContext: {{- include "container-security" . | nindent 12 }}
+          env:
+            - {name: KC_BOOTSTRAP_ADMIN_USERNAME, value: admin}
+            - {name: KC_BOOTSTRAP_ADMIN_PASSWORD, value: local-admin}
+            - {name: KC_HEALTH_ENABLED, value: "true"}
+            - {name: KC_HOSTNAME, value: {{ .Values.signInUrl | quote }}}
+            - {name: KC_HOSTNAME_BACKCHANNEL_DYNAMIC, value: "true"}
+            - {name: JAVA_OPTS_KC_HEAP, value: -Xms128m -Xmx384m}
+          readinessProbe:
+            httpGet: {path: /health/ready, port: 9000}
+            periodSeconds: 3
+            failureThreshold: 80
+          volumeMounts:
+            - {name: realm, mountPath: /opt/keycloak/data/import, readOnly: true}
+      volumes:
+        - name: realm
+          configMap: {name: keycloak-realm}

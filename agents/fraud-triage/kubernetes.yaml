@@ -1,0 +1,30 @@
+# Where this agent runs with forge plan --kubernetes: the local cluster of deploy/cluster. It holds
+# no secrets, only the name of the Secret. The network rules let a pod reach what is listed here,
+# and only if agent.yaml uses it.
+context: agent-factory
+namespace: agents
+registry: 127.0.0.1:28500
+secret: fraud-triage
+
+database: {port: 5432, pods: {app: postgres}}
+redis: {port: 6379, pods: {app: redis}}
+sign_in:
+  issuer: http://127.0.0.1:28190/realms/agents
+  token_url: http://keycloak:8080/realms/agents/protocol/openid-connect/token
+  keys_url: http://keycloak:8080/realms/agents/protocol/openid-connect/certs
+  client: fraud-triage
+  audience: fraud-triage
+  pods: {app: keycloak}
+
+tools:
+  bank: {url: "http://bank-tools:8000/mcp", pods: {app: bank-tools}}
+agents:
+  sanctions-check:
+    url: http://sanctions-check:8000
+    pods: {agent-factory/agent: sanctions-check, agent-factory/part: router}
+# Not part of the demo cluster. Without it, cases go on and say that they know no features.
+context_store: {url: "http://context-store:8000", pods: {app: context-store}}
+callbacks:
+  - {url: "http://mock-bank:8080", pods: {app: mock-bank}}
+
+service: {type: NodePort, node_port: 30100}

@@ -12,7 +12,9 @@ from typer.core import TyperGroup
 from typer.exceptions import TyperException
 
 from forge.apply.agent import AgentError, RunningAgent
-from forge.apply.compose import Compose, DeployError
+from forge.apply.compose import Compose
+from forge.apply.helm import Helm
+from forge.apply.images import DeployError, Images
 from forge.apply.signin import from_environment
 from forge.apply.upgrade import ApplyError, NewPlanNeeded, SavedPlan, apply, findings_of, locked
 from forge.behaviour.record import copy_case
@@ -23,6 +25,7 @@ from forge.generate.build import GenerateError, generate
 from forge.generate.contracts import fetch, fetch_card, fetch_features
 from forge.lock.release import (
     LockError,
+    Release,
     current,
     earlier,
     lock_path,
@@ -204,6 +207,9 @@ def plan_command(
         bool,
         typer.Option("--side-by-side", help="Keep the old release until its cases are finished"),
     ] = False,
+    kubernetes: Annotated[
+        bool, typer.Option("--kubernetes", help="The agent runs where kubernetes.yaml says")
+    ] = False,
     no_scenarios: Annotated[
         bool, typer.Option("--no-scenarios", help="Do not test how the agent behaves")
     ] = False,
@@ -219,7 +225,7 @@ def plan_command(
         waiting = None
         if url:
             old = None
-            if Compose(spec.parent, release.spec.name).is_deployed():
+            if _host(spec, release, kubernetes).is_deployed():
                 agent = RunningAgent(url, from_environment())
                 old, everywhere = agent.current(), agent.waiting()
                 waiting = everywhere.get(old.spec.version, {}) if old else None
@@ -227,7 +233,7 @@ def plan_command(
             old = read_lock(from_) if from_ else earlier(spec.parent, release)
         plan = judged = compare(old, release, waiting, side_by_side) if old else None
         if judged and judged.needs_a_look and not judged.is_blocked and not no_scenarios:
-            judged = _test(spec, judged)
+            judged = _test(spec, judged, _host(spec, release, kubernetes))
     except (
         SpecError, GenerateError, LockError, AgentError, DeployError, RunError, ValueError
     ) as error:  # fmt: skip
@@ -254,6 +260,7 @@ def plan_command(
             findings=findings_of(plan),
             needs_a_look=judged is not None and judged.needs_a_look,
             side_by_side=side_by_side,
+            kubernetes=kubernetes,
         ).write(out)
         typer.echo(f"\nSaved in {out}. Nothing has changed yet: run forge apply {out}")
     if judged and judged.needs_a_look and not accept_warnings:
@@ -275,7 +282,7 @@ def apply_command(
             raise typer.Exit(WARNINGS)
         spec = Path(saved.spec)
         new = locked(spec)
-        deployer = Compose(spec.parent, new.spec.name)
+        deployer = _host(spec, new, saved.kubernetes)
         apply(saved, new, RunningAgent(saved.url, from_environment()), deployer, typer.echo)
     except NewPlanNeeded as error:
         typer.echo(f"{error}: run forge plan again", err=True)
@@ -413,7 +420,11 @@ def add_scenario(
     typer.echo(f"it fails now: {why(runs)}" if failed else "it passes with the agent as it is now")
 
 
-def _test(spec: Path, plan: Plan) -> Plan:
+def _host(spec: Path, release: Release, kubernetes: bool) -> Compose | Helm:
+    return (Helm if kubernetes else Compose)(spec.parent, release.spec.name)
+
+
+def _test(spec: Path, plan: Plan, images: Images) -> Plan:
     """Run the scenarios on both releases, and let them decide what the rules could not."""
     scenarios = load_scenarios(spec.parent, plan.new)
     if not scenarios:
@@ -421,8 +432,7 @@ def _test(spec: Path, plan: Plan) -> Plan:
     limits = plan.new.spec.behaviour
     typer.echo(f"testing {len(scenarios)} scenarios, {limits.runs} times on each release", err=True)
     with ThreadPoolExecutor(2) as both:
-        compose = Compose(spec.parent, plan.old.spec.name)
-        before = both.submit(run_old, plan.old, compose, scenarios, limits.runs)
+        before = both.submit(run_old, plan.old, images, scenarios, limits.runs)
         after = both.submit(run_new, spec, scenarios, limits.runs)
         return settle(plan, judge(scenarios, before.result(), after.result(), limits))
 

@@ -1,0 +1,71 @@
+# Nothing in this namespace may be reached or reach anything, except as listed.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: nothing
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+{{- $agents := dict "matchExpressions" (list (dict "key" "agent-factory/part" "operator" "Exists")) }}
+{{- $routers := dict "matchLabels" (dict "agent-factory/part" "router") }}
+{{- $rules := list
+  (dict "app" "postgres" "port" 5432 "from" (list $agents))
+  (dict "app" "redis" "port" 6379 "from" (list $routers))
+  (dict "app" "mock-bank" "port" 8080 "from" (list $routers (dict "matchLabels" (dict "app" "bank-tools"))))
+  (dict "app" "bank-tools" "port" 8000 "from" (list (dict "matchLabels" (dict "agent-factory/uses-bank" "true"))))
+  (dict "app" "sanctions-list" "port" 8000 "from" (list (dict "matchLabels" (dict "agent-factory/uses-sanctions-list" "true")))) }}
+{{- range $rules }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ .app }}
+spec:
+  podSelector:
+    matchLabels: {app: {{ .app }}}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        {{- range .from }}
+        - podSelector: {{- toYaml . | nindent 12 }}
+        {{- end }}
+      ports:
+        - {port: {{ .port }}, protocol: TCP}
+{{- end }}
+---
+# People and forge get their tokens here too.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: keycloak
+spec:
+  podSelector:
+    matchLabels: {app: keycloak}
+  policyTypes: [Ingress]
+  ingress:
+    - ports:
+        - {port: 8080, protocol: TCP}
+---
+# The bank's tools are the only service here that calls another one.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: bank-tools-out
+spec:
+  podSelector:
+    matchLabels: {app: bank-tools}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - podSelector:
+            matchLabels: {app: mock-bank}
+      ports:
+        - {port: 8080, protocol: TCP}
+    - to:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: kube-system}
+          podSelector:
+            matchLabels: {k8s-app: kube-dns}
+      ports:
+        - {port: 53, protocol: UDP}
+        - {port: 53, protocol: TCP}

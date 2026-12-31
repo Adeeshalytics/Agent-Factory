@@ -1,0 +1,15 @@
+# forge apply sets everything above resources, from the release and from kubernetes.yaml.
+agent: ""
+version: ""
+release: ""
+image: ""
+secret: ""
+signsIn: false
+uses: []
+environment: {}
+egress: []
+scaling: {min: 2, max: 4, cpu: 70}
+
+resources:
+  requests: {cpu: 100m, memory: 256Mi}
+  limits: {cpu: "1", memory: 768Mi}

@@ -9,7 +9,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
-from forge.apply.compose import Compose
+from forge.apply.images import Images
 from forge.behaviour.scenarios import Scenario
 from forge.behaviour.score import Scores, score
 from forge.generate.build import lay_out, package_name
@@ -36,10 +36,10 @@ def run_new(
 
 
 def run_old(
-    release: Release, compose: Compose, scenarios: Sequence[Scenario], runs: int
+    release: Release, images: Images, scenarios: Sequence[Scenario], runs: int
 ) -> Scores | None:
     """Test a release as it was built. Nothing if its image is not on this computer."""
-    image = compose.find_image(release)
+    image = images.find_image(release)
     if image is None:
         return None
     command = ["docker", "run", "--rm", "--interactive"]

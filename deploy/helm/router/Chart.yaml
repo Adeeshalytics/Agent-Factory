@@ -1,0 +1,4 @@
+apiVersion: v2
+name: router
+description: The fixed address of an agent, which stays while releases come and go.
+version: 1.0.0

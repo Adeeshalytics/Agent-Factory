@@ -42,7 +42,7 @@ jobs:
       matrix:
         include:
           - part: units
-            tests: agents tests --ignore=tests/apply --ignore=tests/context --ignore=tests/crash
+            tests: agents tests --ignore=tests/apply --ignore=tests/context --ignore=tests/crash --ignore=tests/kubernetes
           - part: deployments
             tests: tests/apply
           - part: crashes
@@ -52,6 +52,9 @@ jobs:
       - uses: actions/checkout@v7.0.1
       - uses: astral-sh/setup-uv@v10.4.2
       - run: uv sync --locked
+      - uses: azure/setup-helm@v5.1.0
+        with:
+          version: v4.3.3
       - uses: actions/setup-node@v7.2.0
         with:
           node-version: 24
@@ -59,6 +62,25 @@ jobs:
         run: sudo sysctl -w net.ipv4.ip_local_reserved_ports=55000-59999
       - run: docker compose up -d --build --wait
       - run: uv run pytest ${{ matrix.tests }}
+
+  kubernetes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    name: test (kubernetes)
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: astral-sh/setup-uv@v10.4.2
+      - run: uv sync --locked
+      - uses: azure/setup-helm@v5.1.0
+        with:
+          version: v4.3.3
+      - run: sh deploy/cluster/up.sh
+      - run: uv run pytest tests/kubernetes
+      - if: failure()
+        run: |
+          export KUBECONFIG=cluster.yaml
+          kubectl --context=agent-factory get pods --all-namespaces
+          kubectl --context=agent-factory --namespace=agents get events --sort-by=.lastTimestamp | tail -40
 
   context:
     runs-on: ubuntu-latest
