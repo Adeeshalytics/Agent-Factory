@@ -4,7 +4,12 @@
 docker compose --profile context up -d --build --wait
 ```
 
-It starts with a made-up history of 20 customers. Agents work without it, and say that they know no features.
+It starts with a made-up history of 20 customers. Agents work without it, and say what they do not
+know. After an update from a version without documents, create Keycloak anew, so that it reads its new scopes:
+
+```sh
+docker compose up -d --force-recreate --wait keycloak
+```
 
 | Feature | Too old after |
 | --- | --- |
@@ -45,6 +50,39 @@ curl -X POST http://127.0.0.1:58003/read -H "Content-Type: application/json" -d 
 A case that was started before keeps the old figures under `GET /v1/cases/{id}/context`, and a new one gets the new
 ones. `store seed` adds a new history, for when the first has become too old to compare with.
 
+## Documents
+
+The [policy of the made-up bank](../context-store/documents/fraud-policy) is split by section and stored with vectors in
+PostgreSQL. An agent names a collection and what to look for:
+
+```yaml
+context:
+  documents:
+    collection: fraud-policy
+    top_k: 4
+    query: "How to rate a fraud alert. Payments for: {transactions.note}"
+```
+
+- **Search:** full text and vectors each find up to 20 passages. Reciprocal rank fusion joins them, and a cross-encoder
+  picks the best. Both models are small, run on the processor and are part of the image.
+- **Access:** the query first selects the documents that the reader may read, and everything after that only sees those.
+  The reader is the client that started the case. A new document can be read by nobody until it is granted.
+- **Sign-in:** a search needs a token with the audience `context-store` and the scope `documents.search`. An agent signs
+  in as itself and names the reader, because the reader's own token has long expired when a case is retried.
+- **Citations:** the model has to cite with a claim, a passage and a quote. A citation is dropped unless the passage was
+  found for this case and holds the quoted words. The analyst sees how many were dropped and why, but not what they
+  claimed.
+
+```sh
+store readers
+store revoke fraud-policy/alert-handling '*'       # * is everyone, counts from the next search on
+store grant fraud-policy/alert-handling '*'
+store documents fraud-policy documents/fraud-policy   # make the collection equal to a folder
+```
+
+A case keeps the passages it was shown, so an old decision still shows them after access was revoked or the text has
+changed.
+
 ## Lineage
 
 Every value carries the id of the calculation it comes from. Marquez shows that run, and what it was made from, at
@@ -54,7 +92,11 @@ version of its dataset.
 ## Limits
 
 - One reader and one topic partition. All customers are calculated each time, and old values are never deleted.
-- The store has no sign-in. Like the tool servers, it is only for the network of the agents.
+- The features need no sign-in. Like the tool servers, they are only for the network of the agents.
+- Every vector is compared, without an index. An index would look for neighbours before it knows who is asking.
+- The citation check compares words. Whether they support the claim, the analyst has to judge.
+- Whoever may see a case sees the passages it was shown.
+- The models only know English.
 - The raw files are in RustFS, because the images of MinIO are no longer published. Anything with an S3 interface works.
 
 The object storage listens on port 59000, Kafka on 59092, the store on 58003, and Marquez on 58095 and 58096.

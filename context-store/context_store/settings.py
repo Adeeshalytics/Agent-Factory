@@ -19,6 +19,11 @@ class Settings:
     storage_user: str = _of("STORAGE_USER", "local-storage")
     storage_password: str = _of("STORAGE_PASSWORD", "local-storage-secret")
     bucket: str = _of("STORAGE_BUCKET", "raw")
+    models: str = _of("MODELS_FOLDER", "models")
+    issuer: str = _of("OAUTH_ISSUER", "http://127.0.0.1:58090/realms/agents")
+    keys_url: str = _of(
+        "OAUTH_KEYS_URL", "http://127.0.0.1:58090/realms/agents/protocol/openid-connect/certs"
+    )
     # Without a collector of lineage, everything else still works.
     lineage: str = field(default_factory=lambda: os.environ.get("OPENLINEAGE_URL", ""))
     # Seconds between two calculations.

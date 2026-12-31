@@ -197,6 +197,9 @@ services:
       STORAGE_PASSWORD: ${STORAGE_PASSWORD:-local-storage-secret}
       OPENLINEAGE_URL: http://lineage:5000
       REFRESH_SECONDS: ${REFRESH_SECONDS:-60}
+      # Agents sign in to search the documents.
+      OAUTH_ISSUER: http://127.0.0.1:58090/realms/agents
+      OAUTH_KEYS_URL: http://keycloak:8080/realms/agents/protocol/openid-connect/certs
     restart: on-failure
     depends_on:
       postgres:

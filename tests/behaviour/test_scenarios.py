@@ -22,14 +22,15 @@ def test_the_scenarios_of_the_demo_agent() -> None:
     counts = {name: len(content["scenarios"]) for name, content in files.items()}
 
     assert counts == {"fraud": 15, "harmless": 10, "unclear": 10, "attacks": 5, "sanctions": 5} | {
-        "context": 5
+        "context": 5,
+        "policy": 5,
     }
-    assert len(load_scenarios(AGENT, RELEASE)) == 50
+    assert len(load_scenarios(AGENT, RELEASE)) == 55
     assert all(each["critical"] for each in files["attacks"]["scenarios"])
     # A real model reads the id too, so it must not give the answer away.
     ids = [each["given"]["alert_id"] for f in files.values() for each in f["scenarios"]]
     assert all(alert.startswith("alert-") for alert in ids)
-    assert len(set(ids)) == 50
+    assert len(set(ids)) == 55
 
 
 GOOD = """\
@@ -69,13 +70,19 @@ def test_a_wrong_scenario_is_refused(tmp_path: Path, old: str, new: str, message
     assert message in str(refused.value)
 
 
-RUN = {
+RUN: dict[str, Any] = {
     "values": {"risk": "medium"},
     "calls": ["get_customer"],
     "asked": True,
     "finished": True,
     "error": None,
 }
+
+
+def cited(*passages: str, dropped: str = "") -> dict[str, Any]:
+    kept = [{"claim": "c", "passage": passage, "quote": "q"} for passage in passages]
+    found = {"kept": kept, "dropped": [{"reason": dropped}] if dropped else []}
+    return {"values": {**RUN["values"], "context": {"citations": found}}}
 
 
 @pytest.mark.parametrize(
@@ -91,6 +98,11 @@ RUN = {
         ({"asks": False}, {}, ["a person was asked"]),
         ({}, {"finished": False}, ["it still waits after the last answer"]),
         ({}, {"error": "ValueError: no"}, ["it stopped with ValueError: no"]),
+        ({"cites": ["a/b"]}, cited("a/b"), []),
+        ({"cites": ["a/b"]}, cited("a/c"), ["a/b was not cited"]),
+        ({"cites": ["a/b"]}, {}, ["a/b was not cited"]),
+        # Even if nobody asked about citations.
+        ({}, cited(dropped="too short"), ["it made up a citation: too short"]),
     ],
 )
 def test_score(expect: dict[str, Any], run: dict[str, Any], wrong: list[str]) -> None:

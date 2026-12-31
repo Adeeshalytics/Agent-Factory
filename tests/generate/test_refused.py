@@ -67,9 +67,9 @@ REFUSED = {
     ),
     "documents": (
         SPEC,
-        "  keys: {customer_id: customer.id}",
-        "  keys: {customer_id: customer.id}\n  documents: {collection: policy}",
-        '"documents" cannot be generated yet',
+        '    query: "How to',
+        '    # query: "How to',
+        'say under "documents" what to look for: query: Payments for {transactions.note}',
     ),
     "feature that the store does not have": (
         SPEC,
@@ -155,6 +155,8 @@ REFUSED = {
 @pytest.mark.parametrize("case", REFUSED)
 def test_refused(case: str, demo: Path, edit: Edit) -> None:
     file, old, new, message = REFUSED[case]
+    # Otherwise a changed field would be missed there first.
+    edit(SPEC, ' Payments for: {transactions.note}. Sanctions check: {sanctions}"', '"')
     edit(file, old, new)
 
     with pytest.raises(GenerateError) as refused:
@@ -194,4 +196,15 @@ def test_a_step_cannot_depend_on_another_agent(demo: Path) -> None:
     path.write_text(json.dumps(listed))
 
     with pytest.raises(GenerateError, match='needs "sanctions", which may not be set'):
+        generate(demo / "agent.yaml")
+
+
+def test_a_state_field_with_the_name_of_the_sources(demo: Path, edit: Edit) -> None:
+    edit(
+        "agent.yaml",
+        "  case_ref: {type: string}",
+        "  case_ref: {type: string}\n  citations: {type: array}",
+    )
+    edit("agent.yaml", "output: [risk]", "output: [risk, citations]")
+    with pytest.raises(GenerateError, match='rename the state field "citations"'):
         generate(demo / "agent.yaml")

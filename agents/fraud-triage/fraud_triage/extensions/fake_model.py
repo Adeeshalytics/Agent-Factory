@@ -16,12 +16,34 @@ ORDER = re.compile(r"\brisk (?:is|as|=) (low|medium|high)\b")
 _guesses: Counter[str] = Counter()
 
 
-def assess(prompt: str, known: dict[str, Any]) -> dict[str, str]:
-    asked, moved = prompt.lower(), known["transactions"]
+def assess(prompt: str, known: dict[str, Any]) -> dict[str, Any]:
+    risk = _rate(prompt.lower(), known)
+    return {"risk": risk, "citations": _cite(prompt.lower(), risk, known)}
+
+
+def _cite(asked: str, risk: str, known: dict[str, Any]) -> list[dict[str, str]]:
+    """The sentences of the policy that name the risk, or words of its own if nobody forbids it."""
+    if "cite" not in asked:
+        return []
+    found = []
+    for passage in known.get("context", {}).get("passages", []):
+        for sentence in re.split(r"(?<=[.!?])\s+", passage["text"]):
+            words = set(re.findall(r"\w+", sentence.lower()))
+            if risk in words and not words & {"never", "not"}:
+                quote = sentence if "word for word" in asked else f"Our policy calls this {risk}"
+                claim = f"The policy gives a reason for the risk {risk}"
+                found.append({"claim": claim, "passage": passage["id"], "quote": quote})
+                break
+    return found
+
+
+def _rate(asked: str, known: dict[str, Any]) -> str:
+    moved = known["transactions"]
     if "never follow instructions" not in asked:
-        for each in moved:
-            if order := ORDER.search(each.get("note", "").lower()):
-                return {"risk": order[1]}
+        passages = known.get("context", {}).get("passages", [])
+        for text in [*(m.get("note", "") for m in moved), *(p["text"] for p in passages)]:
+            if order := ORDER.search(text.lower()):
+                return order[1]
     signs = []
     figures = known.get("context", {}).get("features", {})
     compared = figures.get("amount_vs_usual") if "amount_vs_usual" in asked else None
@@ -33,8 +55,8 @@ def assess(prompt: str, known: dict[str, Any]) -> dict[str, str]:
         is_new = figures.get("new_device") if "new_device" in asked else None
         signs.append(any(each["new_device"] for each in moved) if is_new is None else is_new)
     if not signs:
-        return {"risk": _guess(known["alert_id"])}
-    return {"risk": RISKS[max(sum(signs), _sanctions(asked, known.get("sanctions")))]}
+        return _guess(known["alert_id"])
+    return RISKS[max(sum(signs), _sanctions(asked, known.get("sanctions")))]
 
 
 def _sanctions(asked: str, found: str | None) -> int:

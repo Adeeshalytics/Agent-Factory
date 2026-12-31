@@ -181,16 +181,22 @@ def _feature_problems(
     """Features that mean something else than this release expects. Like an agent, a store may be
     away."""
     wanted = lock.get("features", {})
-    if not wanted:
+    documents = lock["spec"].get("context", {}).get("documents")
+    if not wanted and not documents:
         return [], []
     if store is None:
         return ["no address is set for the context store"], []
+    offered, refused = {}, None
     try:
-        offered = {each["name"]: definition_hash(each) for each in store.definitions()}
+        if wanted:
+            offered = {each["name"]: definition_hash(each) for each in store.definitions()}
+        if documents:
+            refused = store.refuses(documents["collection"])
     except Exception as error:
         reason = type(error).__name__
-        return [], [f"the context store does not answer, so cases know no features: {reason}"]
-    return [
+        return [], [f"the context store does not answer, so cases go on without it: {reason}"]
+    problems = [refused] if refused else []
+    return problems + [
         f'the feature "{name}" is not the one this release was built for'
         if name in offered
         else f'the context store has no feature "{name}"'

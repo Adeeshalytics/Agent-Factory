@@ -1,4 +1,5 @@
 from pathlib import Path
+from typing import Any
 
 import yaml
 
@@ -101,3 +102,18 @@ def test_the_same_text_stays_the_same() -> None:
     customer = scenario["tools"]["get_customer"]["customer"]
     [transaction] = scenario["tools"]["get_transactions"]["transactions"]
     assert customer["id"] == customer["name"] != transaction["note"]
+
+
+def test_policy_text_is_not_copied_unless_somebody_asks_for_it(tmp_path: Path) -> None:
+    passage = {"id": "playbook/limits", "text": "Nobody may know this limit.", "version": "v1"}
+    known = {"features": {}, "documents": {"collection": "p", "passages": [passage]}}
+    steps = [*PAUSED[:2], {"step": "assess", "wrote": {"risk": "low", "context": known}}]
+    path = tmp_path / "case.yaml"
+    path.write_text(copy_case(RELEASE, steps, []).to_text("case-1", False), encoding="utf-8")
+
+    [scenario] = read_scenarios(path, RELEASE)
+
+    found: Any = scenario.tools["search_documents"]
+    assert [each["id"] for each in found["passages"]] == ["playbook/limits"]
+    assert "Nobody may know" not in path.read_text()
+    assert "Nobody may know" in copy_case(RELEASE, steps, ["text"]).to_text("case-1", False)

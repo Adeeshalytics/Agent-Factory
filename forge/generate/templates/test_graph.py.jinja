@@ -29,6 +29,11 @@ class SampleTools:
     def read_context(self, **given: Any) -> Any:
         return {}
 {% endif %}
+{% if documents %}
+
+    def search_documents(self, **given: Any) -> Any:
+        return {}
+{% endif %}
 
 
 SAMPLE_MODEL = FakeModel({

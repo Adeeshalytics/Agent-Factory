@@ -59,6 +59,36 @@ CREATE TABLE IF NOT EXISTS customer_features (
     versions text NOT NULL,
     PRIMARY KEY (customer_id, event_time)
 );
+CREATE TABLE IF NOT EXISTS documents (
+    collection text NOT NULL,
+    name text NOT NULL,
+    title text NOT NULL,
+    imported_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (collection, name)
+);
+CREATE TABLE IF NOT EXISTS passages (
+    collection text NOT NULL,
+    document text NOT NULL,
+    id text NOT NULL,
+    title text NOT NULL,
+    section text NOT NULL,
+    text text NOT NULL,
+    -- Changes with the text, so an old citation can be told from a new one.
+    version text NOT NULL,
+    words tsvector NOT NULL GENERATED ALWAYS AS
+        (to_tsvector('english', title || ' ' || section || ' ' || text)) STORED,
+    meaning vector(384) NOT NULL,
+    PRIMARY KEY (collection, id),
+    FOREIGN KEY (collection, document) REFERENCES documents ON DELETE CASCADE
+);
+-- Who may read which document. Without a row, nobody.
+CREATE TABLE IF NOT EXISTS document_access (
+    collection text NOT NULL,
+    document text NOT NULL,
+    reader text NOT NULL,
+    PRIMARY KEY (collection, document, reader),
+    FOREIGN KEY (collection, document) REFERENCES documents ON DELETE CASCADE
+);
 """
 COLUMNS: dict[str, LiteralString] = {"integer": "bigint", "number": "float8", "boolean": "boolean"}
 
@@ -77,6 +107,7 @@ def create_database(url: str) -> None:
 
 
 def create_tables(db: Db) -> None:
+    db.execute("CREATE EXTENSION IF NOT EXISTS vector")
     db.execute(TABLES, prepare=False)
     db.execute("CREATE SCHEMA IF NOT EXISTS feast")
     for feature in FEATURES:

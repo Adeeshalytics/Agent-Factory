@@ -85,6 +85,7 @@ def render(
             name: spec.context.keys.get(name, name).split(".")
             for name in sorted({each["by"] for each in features})
         },
+        "documents": spec.context.documents,
         "llm_steps": [step for step in steps if isinstance(step, LlmStep)],
         "code_steps": [step for step in steps if isinstance(step, CodeStep)],
     }

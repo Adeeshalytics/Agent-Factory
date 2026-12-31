@@ -68,6 +68,7 @@ def test_a_worker_can_die_at_any_moment(checkpoint_tables: None) -> None:
         "get_transactions",
         "ask_sanctions_check",
         "read_context",
+        "search_documents",
         "open_case",
     ):
         assert (places[f"before {tool}"], places[f"after {tool}"]) == (1, 1)

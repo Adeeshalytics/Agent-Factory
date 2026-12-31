@@ -23,7 +23,8 @@ from forge.generate.render import SDK, render
 from forge.spec.load import load_spec
 from forge.spec.models import AgentStep, LlmStep
 from forge.spec.normal import NormalSpec
-from runtime.context import CALL, FIELD, SERVER
+from runtime.citations import CITATIONS
+from runtime.context import CALL, FIELD, SEARCH, SERVER
 from runtime.results import result_fields
 
 HEADER = """\
@@ -145,22 +146,27 @@ def _stop_on(problems: list[str]) -> None:
 
 def _unsupported(spec: NormalSpec) -> Iterator[str]:
     """Valid in a spec, but leaving it out in silence would build a different agent."""
-    if spec.context.documents:
-        yield '"documents" cannot be generated yet'
     if spec.model.provider == "h2ogpte":
         yield 'the provider "h2ogpte" cannot be generated yet'
 
 
 def _context_problems(spec: NormalSpec, features: list[Schema]) -> Iterator[str]:
-    if not spec.context.features:
+    documents = spec.context.documents
+    if not spec.context.features and not documents:
         return
     steps = spec.steps.values()
     if not any(isinstance(step, LlmStep) for step in steps):
-        yield "only a model reads features, and no step asks one"
+        what = "features" if spec.context.features else "documents"
+        yield f"only a model reads {what}, and no step asks one"
+    if documents and documents.query is None:
+        yield 'say under "documents" what to look for: query: Payments for {transactions.note}'
+    if documents and any(CITATIONS in s.output for s in steps if isinstance(s, LlmStep)):
+        yield f'rename the state field "{CITATIONS}": the model answers with its sources there'
     if FIELD in spec.state:
         yield f'rename the state field "{FIELD}": a case keeps there what it knew'
-    if CALL in spec.tools:
-        yield f'rename the tool "{CALL}": that is what the call to the context store is named'
+    for call in (CALL, SEARCH):
+        if call in spec.tools:
+            yield f'rename the tool "{call}": that is what a call to the context store is named'
     others = {tool.server for tool in spec.tools.values()}
     if SERVER in others | {step.card for step in steps if isinstance(step, AgentStep)}:
         yield f'"{SERVER}" is the name of the context store: rename the other one'

@@ -1,5 +1,6 @@
 """A case remembers what it knew, whatever the context store says later."""
 
+import json
 from datetime import UTC, datetime
 from typing import Any
 from uuid import uuid4
@@ -10,6 +11,7 @@ from fraud_triage.settings import FEATURES
 
 from runtime.context import ContextStore
 from runtime.service.app import _feature_problems
+from runtime.service.cases import Asked
 from runtime.service.leases import Lease, LeaseLost, holding
 from runtime.service.store import Pool
 from tests.service.test_service import Bank, Running, pool
@@ -100,7 +102,7 @@ def test_the_smoke_test_compares_what_the_features_mean(running: Running) -> Non
     from tests.plan.build import AGENT
 
     known, _ = load_features(load_spec(AGENT / "agent.yaml"), AGENT)
-    lock = running.lock
+    lock = {**running.lock, "spec": {}}
     assert _feature_problems(offers(*known), lock) == ([], [])
 
     changed = [{**known[0], "max_age": 1}, *known[2:]]
@@ -119,4 +121,96 @@ def test_a_store_that_is_away_does_not_stop_an_upgrade(running: Running) -> None
 
     store = ContextStore("http://store", transport=httpx.MockTransport(fail))
     problems, notes = _feature_problems(store, running.lock)
-    assert problems == [] and "cases know no features" in notes[0]
+    assert problems == [] and "cases go on without it" in notes[0]
+
+
+PASSAGE = {
+    "id": "playbook/limits",
+    "title": "Playbook",
+    "section": "Limits",
+    "text": "Rate everything above 1,000 high.",
+    "version": "sha256:1",
+}
+
+
+class Documents:
+    """Plays the context store over HTTP, where access can be taken away."""
+
+    def __init__(self) -> None:
+        self.readers = {"bank"}
+        self.asked: list[dict[str, Any]] = []
+
+    def answer(self, request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/search"
+        assert request.headers["Authorization"] == "Bearer token-of-the-agent"
+        asked = json.loads(request.content)
+        self.asked.append(asked)
+        found = [PASSAGE] if asked["reader"] in self.readers else []
+        return httpx.Response(200, json={"passages": found})
+
+    def store(self) -> ContextStore:
+        transport = httpx.MockTransport(self.answer)
+        return ContextStore("http://store", transport=transport, token=lambda: "token-of-the-agent")
+
+
+@pytest.fixture
+def documents(monkeypatch: pytest.MonkeyPatch) -> Documents:
+    documents = Documents()
+    store = documents.store()
+
+    def search(self: Any, *, query: str) -> Any:
+        asked = {"collection": "fraud-policy", "query": query, "top_k": 4}
+        return store.call("search_documents", asked)
+
+    monkeypatch.setattr(Store, "search_documents", search)
+    return documents
+
+
+def start(running: Running, client: str) -> str:
+    started = running.cases.start({"alert_id": "alert-1"}, "gather_context", Asked(client=client))
+    while running.cases.work():
+        pass
+    return str(started["id"])
+
+
+def found(running: Running, case: str) -> list[str]:
+    [known] = running.cases.known(case)
+    return [each["id"] for each in known["documents"]["passages"]]
+
+
+def test_revoked_access_removes_a_passage_from_the_next_case(
+    running: Running, documents: Documents
+) -> None:
+    running.cases.open()
+    before = start(running, "bank")
+    assert found(running, before) == ["playbook/limits"]
+    assert running.cases.known(before)[0]["documents"]["reader"] == "bank"
+
+    documents.readers.clear()
+    assert found(running, start(running, "bank")) == []
+    # What the earlier decision rested on stays as it was.
+    assert found(running, before) == ["playbook/limits"]
+
+
+def test_the_agent_asks_for_whoever_started_the_case(
+    running: Running, documents: Documents
+) -> None:
+    running.cases.open()
+    assert found(running, start(running, "somebody")) == []
+    start(running, "bank")
+    # The worker that did the case for the bank does this one too.
+    assert found(running, start(running, "somebody")) == []
+    assert [asked["reader"] for asked in documents.asked] == ["somebody", "bank", "somebody"]
+
+
+def test_the_smoke_test_searches_as_the_agent(running: Running) -> None:
+    def problems(status: int) -> tuple[list[str], list[str]]:
+        answer = httpx.Response(status, json={})
+        store = ContextStore("http://store", transport=httpx.MockTransport(lambda _: answer))
+        return _feature_problems(store, {**running.lock, "features": {}})
+
+    assert problems(200) == ([], [])
+    assert problems(404)[0] == ['the context store has no documents called "fraud-policy"']
+    for status in (401, 403):
+        assert "does not let this agent search" in problems(status)[0][0]
+    assert problems(503)[0] == [] and problems(503)[1]

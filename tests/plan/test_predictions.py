@@ -95,7 +95,10 @@ UPGRADES: dict[str, tuple[bool, Outcome, Edits]] = {
     "field nobody needs any more removed": (
         False,
         Outcome.COMPLETED,
-        [(SPEC, "  transactions: {type: array}\n", "")],
+        [
+            (SPEC, "  transactions: {type: array}\n", ""),
+            (SPEC, "{transactions.note}", "a transfer"),
+        ],
     ),
     "field renamed": (
         True,
@@ -154,7 +157,7 @@ class Server:
         def call(**given: Any) -> Any:
             if name == "ask_sanctions_check":
                 return {"sanctions": "clear"}
-            if name == "read_context":
+            if name in ("read_context", "search_documents"):
                 return {}
             sent = {name: value for name, value in given.items() if value is not None}
             validate(sent, self.tools[name]["inputSchema"])

@@ -34,9 +34,11 @@ def build(package: str, lock: dict[str, Any], environment: dict[str, str]) -> tu
     create_checkpoint_tables(pool, saver)
     addresses = json.loads(environment.get("TOOL_SERVERS", "{}"))
     servers = {name: McpServer(url) for name, url in addresses.items()}
-    agents = _agents(environment)
+    sign_in = _sign_in(environment)
+    agents = _agents(environment, sign_in)
     address = environment.get("CONTEXT_STORE_URL")
-    store = ContextStore(address) if address else None
+    token = sign_in.token if sign_in else None
+    store = ContextStore(address, token=token) if address else None
     model = _model(package, part["settings"].MODEL, environment)
     called = {**servers, **agents, **({SERVER: store} if store else {})}
     graph = part["graph"].build_graph(part["tools"].McpTools(called), model, saver)
@@ -73,17 +75,19 @@ log = logging.getLogger(__name__)
 _PARTS = ("graph", "settings", "state", "tools")
 
 
-def _agents(environment: dict[str, str]) -> dict[str, Agent]:
-    """The other agents this one asks, and how it signs in there."""
+def _sign_in(environment: dict[str, str]) -> ClientSignIn | None:
+    """How this agent signs in at other agents and at the context store."""
+    names = ("OAUTH_TOKEN_URL", "OAUTH_CLIENT", "OAUTH_CLIENT_SECRET")
+    if not any(environment.get(name) for name in names):
+        return None
+    return ClientSignIn(*(environment[name] for name in names))
+
+
+def _agents(environment: dict[str, str], sign_in: ClientSignIn | None) -> dict[str, Agent]:
     addresses = json.loads(environment.get("AGENT_SERVERS", "{}"))
-    if not addresses:
-        return {}
-    sign_in = ClientSignIn(
-        environment["OAUTH_TOKEN_URL"],
-        environment["OAUTH_CLIENT"],
-        environment["OAUTH_CLIENT_SECRET"],
-    )
-    return {name: Agent(url, sign_in.token) for name, url in addresses.items()}
+    if addresses and sign_in is None:
+        raise ValueError("asking other agents needs OAUTH_TOKEN_URL, OAUTH_CLIENT and its secret")
+    return {name: Agent(url, sign_in.token) for name, url in addresses.items() if sign_in}
 
 
 def about(package: str) -> dict[str, dict[str, Any]]:

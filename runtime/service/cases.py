@@ -23,7 +23,7 @@ from psycopg import Connection, sql
 from psycopg.rows import DictRow
 from psycopg.types.json import Json, Jsonb
 
-from runtime.context import Snapshot, keeping
+from runtime.context import Snapshot, asking_for, keeping
 from runtime.service.leases import Lease, LeaseLost, held, holding
 from runtime.service.problems import Refused
 from runtime.service.store import Pool, create_tables
@@ -199,7 +199,8 @@ class Cases:
                 " WHERE id = (SELECT id FROM jobs WHERE agent = %s AND release = %s"
                 "   AND (lease_until IS NULL OR lease_until < clock_timestamp())"
                 "   ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED)"
-                " RETURNING id, case_id, input, kind, checkpoint, trace, attempts",
+                " RETURNING id, case_id, input, kind, checkpoint, trace, attempts, (SELECT client"
+                "   FROM cases c WHERE c.agent = jobs.agent AND c.id = jobs.case_id) AS client",
                 [self._owner, self._lease, self._agent, self._release],
             ).fetchone()
         if job is None:
@@ -209,7 +210,9 @@ class Cases:
             log.warning("case %s was left behind: attempt %d", case, lease.attempt)
         self._busy.add(lease)
         try:
-            with holding(lease), keeping(self._keep_snapshot):
+            # Whoever started the case, and not who answered a question or tried again.
+            reader = asking_for(job["client"] or "")
+            with holding(lease), keeping(self._keep_snapshot), reader:
                 is_hopeless = lease.attempt > MAX_ATTEMPTS
                 self._settle(case, "WorkerLost" if is_hopeless else self._run(job), lease)
         except LeaseLost:

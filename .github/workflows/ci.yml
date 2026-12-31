@@ -69,6 +69,8 @@ jobs:
       - run: docker compose --profile context up -d --build --wait
         env:
           REFRESH_SECONDS: 5
+      - run: uv run --locked python -m context_store.models
+        working-directory: context-store
       - run: uv run --locked pytest
         working-directory: context-store
       - run: uv run pytest tests/context

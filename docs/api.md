@@ -57,13 +57,15 @@ The same happens if the answer does not match the card, or the other agent's cas
 
 ## What a case knew
 
-Each time the model is asked, the case first reads its features from the [context store](context-store.md) at
-`CONTEXT_STORE_URL` and keeps a snapshot. Questions and `GET /v1/cases/{id}/context` show the snapshot, so they stay the
-same when the store has newer values.
+Each time the model is asked, the case first reads its features and searches the documents in the [context
+store](context-store.md) at `CONTEXT_STORE_URL`, and keeps a snapshot. Questions and `GET /v1/cases/{id}/context` show
+the snapshot, so they stay the same when the store has newer values.
 
 - **Not usable:** a value that is missing, too old or calculated in another way than the release was built for is not
   shown to the model. The snapshot gives the reason under `unusable`, and the old value if there was one.
-- **Store away:** after two tries of 3 seconds, the case goes on without features.
+- **Store away:** after two tries of 3 seconds, the case goes on without features and passages.
+- **Documents:** the snapshot has the passages that the client who started the case may read, and the model's citations.
+  `citations.dropped` counts those that were not in the passages.
 - **After a crash:** a step that runs again replaces its snapshot, so there is one for each answer of the model.
 - **Personal data:** snapshots hold figures about the customer. Names under `redact` are left out.
 

@@ -32,6 +32,9 @@ class Knows:
     """Plays the context store."""
 
     def call(self, tool: str, arguments: dict[str, Any]) -> Any:
+        if tool == "search_documents":
+            assert arguments["collection"] == "fraud-policy"
+            return {"passages": []}
         assert (tool, set(arguments)) == ("read_context", {"customer_id"})
         return {"amount_vs_usual": {"value": 180.0}}
 
@@ -54,6 +57,9 @@ class BankTools:
         return {"sanctions": "clear"}
 
     def read_context(self, *, customer_id: str | None) -> Any:
+        return {}
+
+    def search_documents(self, *, query: str) -> Any:
         return {}
 
     def open_case(self, *, alert_id: str, risk: str, idempotency_key: str) -> OpenCaseResult:

@@ -14,3 +14,8 @@ REDACT: list[str] = {{ spec.guardrails.redact | literal }}
 # What the context store has to mean by each feature.
 FEATURES: list[dict[str, Any]] = [{% for each in features %}{{ each | literal }}, {% endfor %}]
 {% endif %}
+{% if documents %}
+# Which documents the model is shown passages of, and what they are searched for.
+DOCUMENTS = {{ documents.collection | literal }}
+QUERY = {{ documents.query | literal }}
+{% endif %}

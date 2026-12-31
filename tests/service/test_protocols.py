@@ -58,7 +58,7 @@ def test_anybody_can_read_the_card_but_nothing_else(sanctions: Sanctions) -> Non
     http.headers.pop("Authorization")
 
     card = http.get("/.well-known/agent-card.json").json()
-    assert (card["name"], card["version"]) == ("sanctions-check", "1.0.1")
+    assert (card["name"], card["version"]) == ("sanctions-check", "1.0.2")
     assert card["supportedInterfaces"][0]["url"] == "http://testserver/a2a"
     assert "x-generated" not in card
     assert http.get("/openapi.json").json()["info"]["title"] == "sanctions-check"

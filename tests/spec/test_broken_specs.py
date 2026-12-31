@@ -85,6 +85,24 @@ BROKEN: dict[str, tuple[str, str, str, str]] = {
         "customer_id: customer",
         '"customer" has to be a string',
     ),
+    "search for a field that does not exist": (
+        "top_k: 5",
+        'top_k: 5, query: "{alert_ids}"',
+        "alert_ids",
+        'did you mean "alert_id"',
+    ),
+    "search for something inside a text": (
+        "top_k: 5",
+        'top_k: 5, query: "{alert_id.name}"',
+        "alert_id.name",
+        '"alert_id" has to be an object or a list',
+    ),
+    "search with a bracket too many": (
+        "top_k: 5",
+        'top_k: 5, query: "{alert_id"',
+        'query: "{alert_id"',
+        'a "{" or "}" is left over',
+    ),
     "routes miss an answer": (
         ROUTES,
         "routes: {escalate: open_case}",

@@ -102,7 +102,9 @@ def _context(up: Upgrade) -> Iterator[Finding]:
     if old.keys != new.keys and old.features and new.features:
         yield behaviour("features are looked up by something else", readers)
     if old.documents != new.documents:
-        yield behaviour("the document search changed", readers)
+        is_new = old.documents is None
+        change = "added" if is_new else "changed" if new.documents else "removed"
+        yield behaviour(f"the document search was {change}", readers, adds=is_new)
 
 
 def _code(up: Upgrade) -> Iterator[Finding]:

@@ -1,9 +1,9 @@
 {
-  "x-generated": "by forge from agent.yaml, spec sha256:afeeb3c0ede8d77e291d49201578f206f127eab460819483b86184549be714e4, code sha256:ef4300a8803ebb44c65de44cddd5be534d5a269ea44abc2566158c4cc5c2c9d7",
+  "x-generated": "by forge from agent.yaml, spec sha256:94ccbf145a090b2aa81f1a9340f27cdfbab470c3aa0266244e41d0aeb9bc920e, code sha256:1f39c314511a335cdadedf1fdb3a200e1c82f2aa2be3e8e5e4e3c5866dd038a4",
   "openapi": "3.1.0",
   "info": {
     "title": "fraud-triage",
-    "version": "2.2.0",
+    "version": "2.3.0",
     "description": "Rates the risk of a fraud alert and opens a case at the bank if an analyst agrees."
   },
   "security": [
@@ -365,6 +365,110 @@
           "risk"
         ]
       },
+      "Passage": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "section": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string",
+            "description": "Changes with the text"
+          }
+        },
+        "required": [
+          "id",
+          "text"
+        ]
+      },
+      "Documents": {
+        "type": "object",
+        "properties": {
+          "collection": {
+            "type": "string"
+          },
+          "reader": {
+            "type": "string",
+            "description": "Who started the case. Only what they may read is found"
+          },
+          "passages": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Passage"
+            }
+          },
+          "unusable": {
+            "type": "string",
+            "description": "Why there are no passages"
+          }
+        },
+        "required": [
+          "collection",
+          "reader",
+          "passages"
+        ]
+      },
+      "Citation": {
+        "type": "object",
+        "properties": {
+          "claim": {
+            "type": "string"
+          },
+          "passage": {
+            "type": "string"
+          },
+          "quote": {
+            "type": "string",
+            "description": "These words are in the passage"
+          }
+        },
+        "required": [
+          "claim",
+          "passage",
+          "quote"
+        ]
+      },
+      "DroppedCitation": {
+        "type": "object",
+        "properties": {
+          "reason": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason"
+        ]
+      },
+      "Citations": {
+        "type": "object",
+        "properties": {
+          "kept": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Citation"
+            }
+          },
+          "dropped": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DroppedCitation"
+            }
+          }
+        },
+        "required": [
+          "kept",
+          "dropped"
+        ]
+      },
       "Feature": {
         "type": "object",
         "properties": {
@@ -427,6 +531,12 @@
           },
           "features": {
             "$ref": "#/components/schemas/Features"
+          },
+          "documents": {
+            "$ref": "#/components/schemas/Documents"
+          },
+          "citations": {
+            "$ref": "#/components/schemas/Citations"
           }
         },
         "required": [
@@ -452,6 +562,12 @@
           },
           "features": {
             "$ref": "#/components/schemas/Features"
+          },
+          "documents": {
+            "$ref": "#/components/schemas/Documents"
+          },
+          "citations": {
+            "$ref": "#/components/schemas/Citations"
           }
         },
         "required": [

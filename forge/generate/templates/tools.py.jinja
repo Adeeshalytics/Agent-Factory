@@ -34,7 +34,12 @@ class Tools(Protocol):
 {% if features %}
     {{ read_context() }} ...
 
-{% elif not tools %}
+{% endif %}
+{% if documents %}
+    def search_documents(self, *, query: str) -> Any: ...
+
+{% endif %}
+{% if not tools and not features and not documents %}
     pass
 {% endif %}
 
@@ -55,4 +60,9 @@ class McpTools:
 
     {{ read_context() }}
         return self._servers["context-store"].call("read_context", { {%- for name in keys %}{{ name | literal }}: {{ name }}, {% endfor %}})
+{% endif %}
+{% if documents %}
+
+    def search_documents(self, *, query: str) -> Any:
+        return self._servers["context-store"].call("search_documents", {"collection": {{ documents.collection | literal }}, "query": query, "top_k": {{ documents.top_k }}})
 {% endif %}
