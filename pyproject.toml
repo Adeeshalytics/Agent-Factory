@@ -58,6 +58,7 @@ testpaths = ["agents", "tests"]
 
 [tool.ruff]
 line-length = 100
+src = [".", "context-store"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "SIM"]

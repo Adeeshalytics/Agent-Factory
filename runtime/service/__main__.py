@@ -15,6 +15,7 @@ import uvicorn
 from fastapi import FastAPI
 
 from runtime.agents import Agent
+from runtime.context import SERVER, ContextStore
 from runtime.models import FakeModel, Model, ModelSettings
 from runtime.results import result_fields
 from runtime.service.app import create_app
@@ -34,8 +35,11 @@ def build(package: str, lock: dict[str, Any], environment: dict[str, str]) -> tu
     addresses = json.loads(environment.get("TOOL_SERVERS", "{}"))
     servers = {name: McpServer(url) for name, url in addresses.items()}
     agents = _agents(environment)
+    address = environment.get("CONTEXT_STORE_URL")
+    store = ContextStore(address) if address else None
     model = _model(package, part["settings"].MODEL, environment)
-    graph = part["graph"].build_graph(part["tools"].McpTools({**servers, **agents}), model, saver)
+    called = {**servers, **agents, **({SERVER: store} if store else {})}
+    graph = part["graph"].build_graph(part["tools"].McpTools(called), model, saver)
     spec = lock["spec"]
     cases = Cases(pool, graph, spec["name"], spec["version"], spec["api"], result_fields(lock))
     cases.prepare()
@@ -48,6 +52,7 @@ def build(package: str, lock: dict[str, Any], environment: dict[str, str]) -> tu
         part["settings"].REDACT,
         agents,
         about(package),
+        store,
     )
     return app, cases
 

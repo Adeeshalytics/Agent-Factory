@@ -70,7 +70,7 @@ def test_twelve_paused_cases_survive_an_upgrade(demo: Demo) -> None:
     demo.edit("The customer an alert is about.", "Another tool.", "tools/bank.json")
     demo.release()
     tested = demo.plan()
-    assert "SAFE       225 of 225 scenario runs pass (was 225)" in tested.stdout, tested.output
+    assert "SAFE       250 of 250 scenario runs pass (was 250)" in tested.stdout, tested.output
     assert tested.exit_code == 0
     failed = demo.apply()
     assert failed.exit_code == 1, failed.output

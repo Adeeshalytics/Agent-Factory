@@ -6,6 +6,7 @@ Callers use the address of the router, which checks every request before a relea
 | --- | --- | --- |
 | `POST /v1/cases` | start | Start a case |
 | `GET /v1/cases/{id}` | start or approve | Status, current step, and the question or the result |
+| `GET /v1/cases/{id}/context` | start or approve | What the case knew from the context store at each step |
 | `POST /v1/cases/{id}/decision` | approve | Answer the question a case waits at |
 | `POST /v1/cases/{id}/retry` | start | Run the step that failed once more |
 | `POST /v1/cases/{id}/cancel` | start | Stop a case |
@@ -53,6 +54,18 @@ An agent that asks another one finds it through `AGENT_SERVERS` and signs in wit
 - A task that is still running, or waits for a person, is cancelled.
 
 The same happens if the answer does not match the card, or the other agent's case fails.
+
+## What a case knew
+
+Each time the model is asked, the case first reads its features from the [context store](context-store.md) at
+`CONTEXT_STORE_URL` and keeps a snapshot. Questions and `GET /v1/cases/{id}/context` show the snapshot, so they stay the
+same when the store has newer values.
+
+- **Not usable:** a value that is missing, too old or calculated in another way than the release was built for is not
+  shown to the model. The snapshot gives the reason under `unusable`, and the old value if there was one.
+- **Store away:** after two tries of 3 seconds, the case goes on without features.
+- **After a crash:** a step that runs again replaces its snapshot, so there is one for each answer of the model.
+- **Personal data:** snapshots hold figures about the customer. Names under `redact` are left out.
 
 ## When a worker dies
 

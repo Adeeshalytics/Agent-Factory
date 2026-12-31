@@ -10,6 +10,9 @@ def {{ tool.name }}(self{% if tool.inputs %}, *{% endif %}
 {%- if not input.required %}{% if "None" not in input.type and input.type != "Any" %} | None{% endif %} = None{% endif %}
 {%- endfor %}) -> {{ tool.name | camel }}Result:
 {%- endmacro %}
+{% macro read_context() -%}
+def read_context(self, *{% for name in keys %}, {{ name }}: str | None{% endfor %}) -> Any:
+{%- endmacro %}
 {% for tool in tools %}
 
 
@@ -27,9 +30,13 @@ class Tools(Protocol):
 {% for tool in tools %}
     {{ signature(tool) }} ...
 
-{% else %}
-    pass
 {% endfor %}
+{% if features %}
+    {{ read_context() }} ...
+
+{% elif not tools %}
+    pass
+{% endif %}
 
 
 class McpTools:
@@ -44,3 +51,8 @@ class McpTools:
 {%- for input in tool.inputs %}{{ input.name | literal }}: {{ input.name }}, {% endfor %}})
         return cast({{ tool.name | camel }}Result, result)
 {% endfor %}
+{% if features %}
+
+    {{ read_context() }}
+        return self._servers["context-store"].call("read_context", { {%- for name in keys %}{{ name | literal }}: {{ name }}, {% endfor %}})
+{% endif %}

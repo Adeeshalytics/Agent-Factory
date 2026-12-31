@@ -39,6 +39,11 @@ class Lease:
 _held: ContextVar[Lease | None] = ContextVar("lease", default=None)
 
 
+def held() -> Lease | None:
+    """The lease of the worker that this runs for."""
+    return _held.get()
+
+
 @contextmanager
 def holding(lease: Lease) -> Iterator[None]:
     before = _held.set(lease)

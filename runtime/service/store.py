@@ -112,6 +112,17 @@ CREATE TABLE IF NOT EXISTS callback_outbox (
     reason text
 );
 CREATE INDEX IF NOT EXISTS due_callbacks ON callback_outbox (agent, next_try);
+-- Added with the context store: what a case knew each time the model was asked.
+CREATE TABLE IF NOT EXISTS context_snapshots (
+    agent text NOT NULL,
+    case_id text NOT NULL,
+    step text NOT NULL,
+    -- Tells the rounds of a loop apart. A step that runs again after a crash has the same number.
+    number int NOT NULL,
+    release text NOT NULL,
+    snapshot jsonb NOT NULL,
+    PRIMARY KEY (agent, case_id, number, step)
+);
 """
 
 

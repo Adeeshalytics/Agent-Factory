@@ -95,5 +95,141 @@ services:
       timeout: 5s
       retries: 30
 
+  # The context store. Without these, agents work too and say that they know no features. Start them
+  # with: docker compose --profile context up -d --build --wait
+  storage:
+    image: rustfs/rustfs:1.1.0
+    profiles: [context]
+    environment:
+      RUSTFS_ACCESS_KEY: ${STORAGE_USER:-local-storage}
+      RUSTFS_SECRET_KEY: ${STORAGE_PASSWORD:-local-storage-secret}
+    ports:
+      - "127.0.0.1:59000:9000"
+    volumes:
+      - storage-data:/data
+    healthcheck:
+      test: [CMD, curl, -fsS, "http://127.0.0.1:9000/health"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  kafka:
+    image: apache/kafka:4.4.0
+    profiles: [context]
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: INSIDE://:9092,CONTROLLER://:9093,OUTSIDE://:59092
+      KAFKA_ADVERTISED_LISTENERS: INSIDE://kafka:9092,OUTSIDE://127.0.0.1:59092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: INSIDE:PLAINTEXT,OUTSIDE:PLAINTEXT,CONTROLLER:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: INSIDE
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@localhost:9093
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_HEAP_OPTS: -Xms128m -Xmx384m
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+    ports:
+      - "127.0.0.1:59092:59092"
+    volumes:
+      - kafka-data:/var/lib/kafka/data
+    healthcheck:
+      test: [CMD, bash, -c, "exec 3<>/dev/tcp/127.0.0.1/9092"]
+      interval: 2s
+      timeout: 3s
+      retries: 60
+
+  # Marquez signs in as a user that its image fixes.
+  lineage-database:
+    image: pgvector/pgvector:pg17
+    profiles: [context]
+    environment:
+      PGPASSWORD: postgres
+    entrypoint: [bash, -c]
+    command:
+      - |
+        run() { psql -h postgres -U postgres -v ON_ERROR_STOP=1 -tAc "$$1"; }
+        [ "$$(run "SELECT 1 FROM pg_roles WHERE rolname = 'marquez'")" ] || run "CREATE ROLE marquez LOGIN PASSWORD 'marquez'"
+        [ "$$(run "SELECT 1 FROM pg_database WHERE datname = 'marquez'")" ] || run "CREATE DATABASE marquez OWNER marquez"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  lineage:
+    image: marquezproject/marquez:0.51.1
+    profiles: [context]
+    environment:
+      POSTGRES_HOST: postgres
+      SEARCH_ENABLED: "false"
+      JAVA_OPTS: -Xms128m -Xmx384m
+    ports:
+      - "127.0.0.1:58095:5000"
+    depends_on:
+      lineage-database:
+        condition: service_completed_successfully
+    healthcheck:
+      test: [CMD, curl, -fsS, "http://127.0.0.1:5001/ping"]
+      interval: 3s
+      timeout: 3s
+      retries: 60
+
+  lineage-web:
+    image: marquezproject/marquez-web:0.51.1
+    profiles: [context]
+    environment:
+      MARQUEZ_HOST: lineage
+      MARQUEZ_PORT: 5000
+      WEB_PORT: 3000
+    ports:
+      - "127.0.0.1:58096:3000"
+    depends_on:
+      lineage:
+        condition: service_healthy
+
+  context-jobs:
+    build: context-store
+    profiles: [context]
+    command: [.venv/bin/python, -m, context_store, work]
+    environment: &context
+      CONTEXT_DATABASE_URL: postgresql://postgres:postgres@postgres:5432/context
+      KAFKA_SERVERS: kafka:9092
+      STORAGE_ADDRESS: storage:9000
+      STORAGE_USER: ${STORAGE_USER:-local-storage}
+      STORAGE_PASSWORD: ${STORAGE_PASSWORD:-local-storage-secret}
+      OPENLINEAGE_URL: http://lineage:5000
+      REFRESH_SECONDS: ${REFRESH_SECONDS:-60}
+    restart: on-failure
+    depends_on:
+      postgres:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+      storage:
+        condition: service_healthy
+      lineage:
+        condition: service_healthy
+    healthcheck:
+      # The first features are there.
+      test: [CMD, .venv/bin/python, -m, context_store, ready]
+      interval: 5s
+      timeout: 10s
+      retries: 40
+
+  context-store:
+    build: context-store
+    profiles: [context]
+    environment: *context
+    ports:
+      - "127.0.0.1:58003:8000"
+    depends_on:
+      context-jobs:
+        condition: service_healthy
+    healthcheck:
+      test: [CMD, .venv/bin/python, -c, "import urllib.request as r; r.urlopen('http://127.0.0.1:8000/health', timeout=2)"]
+      interval: 3s
+      timeout: 5s
+      retries: 30
+
 volumes:
   postgres-data:
+  storage-data:
+  kafka-data:

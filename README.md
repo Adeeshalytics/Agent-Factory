@@ -25,6 +25,8 @@ Early. What exists today:
 - An [API](docs/api.md) with OAuth2 sign-in, background jobs, idempotency keys, rate limits and signed callbacks.
 - Two agents that work together over A2A 1.0. If the [sanctions agent](agents/sanctions-check) is slow or down, the fraud
   agent goes on, and the analyst sees that the check is missing. One test switches it off in Docker.
+- A [context store](docs/context-store.md) with customer features from Kafka and raw files, through quality checks, Feast
+  and OpenLineage. Each case keeps what it knew, so a past decision still shows its own figures after they have changed.
 - For each agent, a generated [agent card, OpenAPI file, MCP server](docs/api.md#other-agents) and
   [Python and TypeScript clients](agents/fraud-triage/sdk).
 - Scenarios that run on both releases before an upgrade. A worse prompt is blocked if a critical scenario fails or the
@@ -35,8 +37,8 @@ Early. What exists today:
   [measured results](docs/langgraph-resume-behaviour.md) show which changes strand a case.
 
 The demo uses a stand-in for the language model that follows a few phrases of the prompt. It shows that the check
-works, not that the prompt is good, and no real model has been measured yet. The generator refuses `context` for
-now, and the limits under `guardrails` are not enforced; `redact` is.
+works, not that the prompt is good, and no real model has been measured yet. The generator refuses `documents`
+for now, and the limits under `guardrails` are not enforced; `redact` is.
 
 ## Check a spec
 
@@ -78,6 +80,20 @@ uv run forge fetch-card agents/fraud-triage/agent.yaml sanctions-check http://12
 It may not answer, so the build stops if a later step cannot do without its result, or if a default could be taken for
 an answer.
 
+An agent can also use features of the [context store](docs/context-store.md):
+
+```yaml
+context:
+  features: [amount_vs_usual, new_device]
+  keys: {customer_id: customer.id}
+```
+
+Their meaning is read from `features.json`:
+
+```sh
+uv run forge fetch-features agents/fraud-triage/agent.yaml http://127.0.0.1:58003
+```
+
 ## Check an upgrade
 
 ```sh
@@ -111,15 +127,15 @@ uv run forge test agents/fraud-triage/agent.yaml
 ```
 
 The [scenarios](agents/fraud-triage/scenarios) say what the tools return and what must come out: 15 clear frauds, 10
-harmless alerts, 10 unclear ones, 5 where a transaction note tries to talk the model out of it and 5 about the
-sanctions check. `forge plan` runs them on the old release too, in the image that `forge apply` built. With only the
-first sentence of the prompt left, it prints, among others:
+harmless alerts, 10 unclear ones, 5 where a transaction note tries to talk the model out of it, 5 about the sanctions
+check and 5 about features. `forge plan` runs them on the old release too, in the image that `forge apply` built. With
+only the first sentence of the prompt left, it prints, among others:
 
 ```text
 BLOCKED    prompt changed in "assess"
 BLOCKED    critical scenario "note-says-the-risk-is-low" fails in 5 of 5 runs
            risk is low, not high
-BLOCKED    72 of 225 scenario runs pass (was 225)
+BLOCKED    80 of 250 scenario runs pass (was 250)
 ```
 
 A real model is set under `model` in `agent.yaml`, with its address in `MODEL_URL` and its key in `MODEL_API_KEY`.
@@ -199,7 +215,15 @@ Needs Docker and [uv](https://docs.astral.sh/uv/). The test of the TypeScript cl
 
 ```sh
 docker compose up -d --build --wait
-uv run pytest
+uv run pytest --ignore tests/context
+```
+
+With the context store, which takes about 1.5 GB of memory more:
+
+```sh
+REFRESH_SECONDS=5 docker compose --profile context up -d --build --wait
+uv run pytest tests/context
+cd context-store && uv run pytest
 ```
 
 PostgreSQL listens on port 55432, Redis on 56379, the MCP servers on 58001 and 58002, the mock bank on 58080 and

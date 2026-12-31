@@ -27,10 +27,9 @@ class Front:
             lambda: self._releases.for_new(by), "POST", "/v1/cases", body, by.client, key
         )
 
-    def send_get(self, by: Caller, case: str) -> Response:
-        return self._releases.send(
-            lambda: self._releases.of_case(case, by, "read"), "GET", f"/v1/cases/{quote(case)}"
-        )
+    def send_get(self, by: Caller, case: str, part: str = "") -> Response:
+        path = f"/v1/cases/{quote(case)}{part}"
+        return self._releases.send(lambda: self._releases.of_case(case, by, "read"), "GET", path)
 
     def send_action(self, by: Caller, case: str, action: str, body: bytes, key: str) -> Response:
         if action not in ACTIONS:

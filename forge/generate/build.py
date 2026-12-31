@@ -11,10 +11,19 @@ from importlib.util import find_spec
 from pathlib import Path
 
 from forge.generate.bind import Bound, bind
-from forge.generate.contracts import Contract, Schema, contracts_of, load_cards, load_tools
+from forge.generate.contracts import (
+    Contract,
+    Schema,
+    contracts_of,
+    load_cards,
+    load_features,
+    load_tools,
+)
 from forge.generate.render import SDK, render
 from forge.spec.load import load_spec
+from forge.spec.models import AgentStep, LlmStep
 from forge.spec.normal import NormalSpec
+from runtime.context import CALL, FIELD, SERVER
 from runtime.results import result_fields
 
 HEADER = """\
@@ -64,6 +73,8 @@ class Design:
     tools: dict[str, Schema]
     # The other agents it asks.
     cards: dict[str, Schema]
+    # What it knows from the context store.
+    features: list[Schema]
     contracts: dict[str, Contract]
     bound: Bound
     folder: Path
@@ -74,11 +85,12 @@ def design(path: Path) -> Design:
     _stop_on([*_unsupported(spec), *_name_problems(spec, path.parent)])
     tools, problems = load_tools(spec, path.parent)
     cards, more = load_cards(spec, path.parent)
-    _stop_on([*problems, *more])
+    features, others = load_features(spec, path.parent)
+    _stop_on([*problems, *more, *others, *_context_problems(spec, features)])
     contracts = contracts_of(tools, cards)
     bound = bind(spec, contracts)
     _stop_on(bound.problems)
-    return Design(spec, tools, cards, contracts, bound, path.parent / package_name(spec))
+    return Design(spec, tools, cards, features, contracts, bound, path.parent / package_name(spec))
 
 
 def generate(path: Path) -> Built:
@@ -111,7 +123,8 @@ def outdated(agent: Design) -> list[str]:
 def _texts(agent: Design) -> dict[str, str]:
     prompts = _read_prompts(agent.spec, agent.folder.parent)
     lock = {"spec": agent.spec.model_dump(mode="json"), "tools": agent.tools, "agents": agent.cards}
-    texts = render(agent.spec, prompts, agent.contracts, agent.bound, result_fields(lock))
+    results = result_fields(lock)
+    texts = render(agent.spec, prompts, agent.contracts, agent.bound, results, agent.features)
     return {name: _with_header(agent.spec, name, text) for name, text in texts.items()}
 
 
@@ -132,10 +145,32 @@ def _stop_on(problems: list[str]) -> None:
 
 def _unsupported(spec: NormalSpec) -> Iterator[str]:
     """Valid in a spec, but leaving it out in silence would build a different agent."""
-    if spec.context.features or spec.context.documents:
-        yield '"context" cannot be generated yet'
+    if spec.context.documents:
+        yield '"documents" cannot be generated yet'
     if spec.model.provider == "h2ogpte":
         yield 'the provider "h2ogpte" cannot be generated yet'
+
+
+def _context_problems(spec: NormalSpec, features: list[Schema]) -> Iterator[str]:
+    if not spec.context.features:
+        return
+    steps = spec.steps.values()
+    if not any(isinstance(step, LlmStep) for step in steps):
+        yield "only a model reads features, and no step asks one"
+    if FIELD in spec.state:
+        yield f'rename the state field "{FIELD}": a case keeps there what it knew'
+    if CALL in spec.tools:
+        yield f'rename the tool "{CALL}": that is what the call to the context store is named'
+    others = {tool.server for tool in spec.tools.values()}
+    if SERVER in others | {step.card for step in steps if isinstance(step, AgentStep)}:
+        yield f'"{SERVER}" is the name of the context store: rename the other one'
+    needed = {each["by"] for each in features}
+    for name in sorted(needed - spec.context.keys.keys()):
+        if name not in spec.state or spec.state[name].type != "string":
+            yield f'say under "keys" where the state holds the "{name}" that features are found by'
+    if features:
+        for name in sorted(spec.context.keys.keys() - needed):
+            yield f'no feature is found by "{name}", which is under "keys"'
 
 
 def _name_problems(spec: NormalSpec, folder: Path) -> Iterator[str]:

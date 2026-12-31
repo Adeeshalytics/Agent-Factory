@@ -26,7 +26,7 @@ class Parts:
         del self.spec["api"]
         # Most rules are about what every agent has. The other agent is added where it counts.
         self.cards: dict[str, dict[str, Any]] = {}
-        del self.spec["description"], self.state["sanctions"]
+        del self.spec["description"], self.spec["context"], self.state["sanctions"]
         self.step("gather_context")["next"] = "assess"
         self.spec["steps"].remove(self.step("check_sanctions"))
         self.prompts = {"prompts/assess.md": b"Assess the risk."}

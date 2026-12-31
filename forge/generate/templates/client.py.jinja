@@ -75,11 +75,11 @@ class Client:
     def {{ operation.name }}(self
 {%- if operation.of_case %}, case: str{% endif %}
 {%- if operation.body %}, body: {{ operation.body | python_type }}{% endif %}
-{%- if operation.method == "POST" %}, key: str | None = None{% endif %}) -> Case:
+{%- if operation.method == "POST" %}, key: str | None = None{% endif %}) -> {{ operation.gives }}:
         """{{ operation.summary }}"""
-        return self._send({{ operation.method | literal }}, {% if operation.of_case %}f{% endif %}{{ operation.path | literal }}
+        return cast({{ operation.gives }}, self._send({{ operation.method | literal }}, {% if operation.of_case %}f{% endif %}{{ operation.path | literal }}
 {%- if operation.body %}, body{% elif operation.method == "POST" %}, None{% endif %}
-{%- if operation.method == "POST" %}, key or uuid4().hex{% endif %})
+{%- if operation.method == "POST" %}, key or uuid4().hex{% endif %}))
 {% endfor %}
 
     def wait(self, case: str, timeout: float = 60) -> Case:
@@ -92,7 +92,7 @@ class Client:
             pause = min(2 * pause, 2)
         return found
 
-    def _send(self, method: str, path: str, body: Any = None, key: str | None = None) -> Case:
+    def _send(self, method: str, path: str, body: Any = None, key: str | None = None) -> Any:
         for attempt in range(1, self._tries + 1):
             headers = {"Authorization": f"Bearer {self._token()}"}
             if key is not None:
@@ -105,7 +105,7 @@ class Client:
                     raise
             else:
                 if answer.is_success:
-                    return cast(Case, answer.json())
+                    return answer.json()
                 if answer.status_code not in (429, 502, 503) or attempt == self._tries:
                     raise _error(answer)
                 pause = float(answer.headers.get("Retry-After", pause))

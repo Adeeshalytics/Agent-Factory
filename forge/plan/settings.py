@@ -99,6 +99,8 @@ def _context(up: Upgrade) -> Iterator[Finding]:
     for name in sorted(set(old.features) & set(new.features)):
         if up.old.features.get(name) != up.new.features.get(name):
             yield warning(f'the definition of feature "{name}" changed', readers)
+    if old.keys != new.keys and old.features and new.features:
+        yield behaviour("features are looked up by something else", readers)
     if old.documents != new.documents:
         yield behaviour("the document search changed", readers)
 

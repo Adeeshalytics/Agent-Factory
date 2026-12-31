@@ -176,6 +176,8 @@ def demo(tmp_path: Path, sanctions: Demo) -> Iterator[Demo]:
     package = folder / name.replace("-", "_")
     shutil.copytree(AGENT / "fraud_triage" / "extensions", package / "extensions")
     demo = Demo(folder, folder, name, port)
+    # Whether the context store runs or not, these tests do without it.
+    demo.environment["CONTEXT_STORE_URL"] = "http://127.0.0.1:1"
     demo.environment["SANCTIONS_CHECK_URL"] = f"http://{sanctions.name}:8000"
     text = re.sub(r"(?m)^version: .*", "version: 1.0.0", demo.spec.read_text())
     demo.spec.write_text(

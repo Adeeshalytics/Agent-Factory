@@ -28,6 +28,14 @@ class Clears:
         return {"sanctions": "clear"}
 
 
+class Knows:
+    """Plays the context store."""
+
+    def call(self, tool: str, arguments: dict[str, Any]) -> Any:
+        assert (tool, set(arguments)) == ("read_context", {"customer_id"})
+        return {"amount_vs_usual": {"value": 180.0}}
+
+
 class BankTools:
     """Lets the generated agent use the bank the hand-written agent is tested with."""
 
@@ -44,6 +52,9 @@ class BankTools:
         self, *, customer: dict[str, Any], idempotency_key: str
     ) -> AskSanctionsCheckResult:
         return {"sanctions": "clear"}
+
+    def read_context(self, *, customer_id: str | None) -> Any:
+        return {}
 
     def open_case(self, *, alert_id: str, risk: str, idempotency_key: str) -> OpenCaseResult:
         return {"case_ref": self.bank.open_case(alert_id, risk)}

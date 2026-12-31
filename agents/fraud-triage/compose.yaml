@@ -14,6 +14,8 @@ services:
       TOOL_SERVERS: '{"bank": "http://bank-tools:8000/mcp"}'
       # The other agent, by the name on its card. Without it, cases go on and say so.
       AGENT_SERVERS: '{"sanctions-check": "${SANCTIONS_CHECK_URL:-http://sanctions-check:8000}"}'
+      # Without it, cases go on and say that they know no features.
+      CONTEXT_STORE_URL: ${CONTEXT_STORE_URL:-http://context-store:8000}
       OAUTH_TOKEN_URL: ${OAUTH_TOKEN_URL:-http://keycloak:8080/realms/agents/protocol/openid-connect/token}
       OAUTH_CLIENT: ${OAUTH_CLIENT:-fraud-triage}
       OAUTH_CLIENT_SECRET: ${OAUTH_CLIENT_SECRET:-local-fraud-triage}

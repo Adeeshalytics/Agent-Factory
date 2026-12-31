@@ -27,7 +27,8 @@ def test_pauses_for_the_analyst_before_opening_a_case(
 
     assert graph.get_state(config).next == ("analyst_check",)
     shown = result["__interrupt__"][0].value
-    # The agent written by hand asks nobody about sanctions.
+    # The agent written by hand asks nobody about sanctions, and knows no features.
+    shown.pop("context", None)
     assert (shown.pop("sanctions", "clear"), shown.pop("missing", [])) == ("clear", [])
     assert shown == {"alert_id": "alert-1", "risk": "medium"}
     assert bank.opened == []

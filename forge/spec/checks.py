@@ -71,6 +71,16 @@ def _references(spec: AgentSpec) -> Iterator[Issue]:
         if isinstance(step, ApprovalStep) and step.output[0] in spec.state:
             yield from _routes(step, spec, at)
 
+    for name, written in spec.context.keys.items():
+        at = ("context", "keys", name)
+        field, _, rest = written.partition(".")
+        yield from known("state field", at, field, spec.state)
+        if field in spec.state and spec.state[field].type != ("object" if rest else "string"):
+            wanted = "an object" if rest else "a string"
+            yield Issue(at, f'"{field}" has to be {wanted}')
+    if spec.context.keys and not spec.context.features:
+        yield Issue(("context", "keys"), "no feature needs these keys")
+
     for index, tool in enumerate(spec.tools):
         at = ("tools", index)
         if tool.access == "read":

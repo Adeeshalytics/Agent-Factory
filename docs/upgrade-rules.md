@@ -121,7 +121,7 @@ recorded on the case. The new release starts next to the old one, which goes on 
 | --- | --- | --- | --- |
 | 1 | Check that both releases are the ones in the plan, and build the image | The same | Nothing has changed |
 | 2 | Start the new release | The same | The new release is removed |
-| 3 | Smoke test: right release, tools and other agents as locked. An agent that does not answer is only a note | The same | The new release is removed |
+| 3 | Smoke test: right release, tools, other agents and features as locked. An agent or context store that does not answer is only a note | The same | The new release is removed |
 | 4 | Close the old release: new cases and answers get a 503 | Nothing closes | The old one opens again |
 | 5 | Count, judge and look up the waiting cases again | Not needed | The old one opens again |
 | 6 | Hand over the waiting cases and open the new release, in one transaction | Open the new release; the old one keeps its cases | Run `forge apply` again |

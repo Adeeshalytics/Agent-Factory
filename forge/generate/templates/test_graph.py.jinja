@@ -24,6 +24,11 @@ class SampleTools:
 {% endif %}
         return {{ tool.sample | literal }}
 {% endfor %}
+{% if features %}
+
+    def read_context(self, **given: Any) -> Any:
+        return {}
+{% endif %}
 
 
 SAMPLE_MODEL = FakeModel({

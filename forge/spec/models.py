@@ -59,6 +59,12 @@ Function = Annotated[
 ]
 
 
+FieldPath = Annotated[
+    str,
+    _pattern(r"[a-z][a-z0-9_]*(\.[A-Za-z0-9_]+)*", "a state field and a part, such as customer.id"),
+]
+
+
 class Part(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, frozen=True, populate_by_name=True)
 
@@ -119,6 +125,9 @@ class Documents(Part):
 
 class Context(Part):
     features: list[Identifier] = []
+    # Where the state holds what features are looked up by, such as customer_id: customer.id.
+    # Without an entry, it is the state field of the same name.
+    keys: dict[Identifier, FieldPath] = Field(default={}, exclude_if=lambda value: not value)
     documents: Documents | None = None
 
 

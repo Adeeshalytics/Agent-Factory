@@ -14,8 +14,8 @@ from langgraph.checkpoint.postgres import PostgresSaver
 from langgraph.types import Command
 
 from forge.generate.contracts import fetch
-from runtime.tools import McpServer, ToolCallError
-from tests.agents.releases import Clears, fixed_rules
+from runtime.tools import McpServer, Server, ToolCallError
+from tests.agents.releases import Clears, Knows, fixed_rules
 
 BANK_URL = os.environ.get("BANK_URL", "http://127.0.0.1:58080")
 BANK_TOOLS_URL = os.environ.get("BANK_TOOLS_URL", "http://127.0.0.1:58001/mcp")
@@ -29,15 +29,17 @@ def cases() -> list[Any]:
 def test_an_escalated_alert_becomes_a_case_at_the_bank(
     saver: PostgresSaver, config: RunnableConfig
 ) -> None:
-    graph = build_graph(
-        McpTools({"bank": McpServer(BANK_TOOLS_URL), "sanctions-check": Clears()}),
-        fixed_rules,
-        saver,
-    )
+    others: dict[str, Server] = {"sanctions-check": Clears(), "context-store": Knows()}
+    tools = McpTools({"bank": McpServer(BANK_TOOLS_URL), **others})
+    graph = build_graph(tools, fixed_rules, saver)
     before = cases()
 
     paused = graph.invoke({"alert_id": "alert-2"}, config)
-    assert paused["__interrupt__"][0].value == {
+    shown = paused["__interrupt__"][0].value
+    known = shown.pop("context")
+    assert known["about"] == {"customer_id": "customer-2"}
+    assert known["features"]["amount_vs_usual"] == {"value": 180.0}
+    assert shown == {
         "alert_id": "alert-2",
         "risk": "high",
         "sanctions": "clear",

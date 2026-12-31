@@ -5,6 +5,7 @@ from typing import Any, Literal
 from langchain_core.runnables import RunnableConfig
 from langgraph.types import interrupt
 
+from runtime.context import for_model, inside, take_snapshot
 from runtime.models import Model, redact
 from runtime.tools import call_key
 from runtime.tracing import step as _step
@@ -14,7 +15,8 @@ from runtime.tracing import step as _step
 from .extensions.{{ module }} import {{ function }} as _run_{{ step.id }}
 {% endfor %}
 from .prompts import PROMPTS
-from .settings import REDACT
+from .settings import REDACT{% if features %}, FEATURES{% endif %}
+
 from .state import FIELDS, State
 from .tools import Tools
 {% macro names(list) %}{% for name in list %}, {{ name | literal }}{% endfor %}{% endmacro %}
@@ -55,10 +57,17 @@ class Nodes:
 {%- if call.maybe %}, optional=({% for name in call.maybe %}{{ name | literal }}, {% endfor %}){% endif %})
 {% elif step.type == "llm" %}
     @_step
-    def {{ step.id }}(self, state: State) -> Any:
+    def {{ step.id }}(self, state: State{% if features %}, config: RunnableConfig{% endif %}) -> Any:
+{% if features %}
+        key = { {%- for name, path in keys.items() %}{{ name | literal }}: inside(FIELDS.find({{ path[0] | literal }}, state){% for part in path[1:] %}, {{ part | literal }}{% endfor %}), {% endfor %} }
+        seen = take_snapshot(config, FEATURES, key, self._tools.read_context(**key))
+        known = redact({**FIELDS.known(state), "context": for_model(seen)}, REDACT)
+{% else %}
         known = redact(FIELDS.known(state), REDACT)
+{% endif %}
         answer = self._model.answer({{ step.id | literal }}, PROMPTS[{{ step.id | literal }}], known, FIELDS.schema({{ names(step.output)[2:] }}))
-        return FIELDS.check("the model", answer{{ names(step.output) }})
+        return {% if features %}{"context": seen, **{% endif %}FIELDS.check("the model", answer{{ names(step.output) }}){% if features %}}{% endif %}
+
 {% elif step.type == "code" %}
     @_step
     def {{ step.id }}(self, state: State) -> Any:
@@ -73,12 +82,15 @@ class Nodes:
     def {{ step.id }}(self, state: State) -> State:
         # Runs again from the top on resume, so nothing may be written here.
 {% if step.id in shown %}
-        shown{% if step.id in missing %}: dict[str, Any]{% endif %} = { {%- for input in shown[step.id] %}{{ input.name | literal }}: {{ read(input) }}, {% endfor %} }
+        shown{% if step.id in missing or features %}: dict[str, Any]{% endif %} = { {%- for input in shown[step.id] %}{{ input.name | literal }}: {{ read(input) }}, {% endfor %} }
 {% else %}
         shown = FIELDS.known(state)
 {% endif %}
 {% if step.id in missing %}
         shown["missing"] = FIELDS.missing(state, {{ missing[step.id] | literal }})
+{% endif %}
+{% if features and step.id in shown %}
+        shown["context"] = FIELDS.find("context", state)
 {% endif %}
         # LangGraph refuses any other answer, and the case keeps waiting.
         allowed: Any = {{ state_types[step.output[0]] }}

@@ -9,6 +9,10 @@ class State(TypedDict, total=False):
 {% for name, type in state_types.items() %}
     {{ name }}: {{ type }}
 {% endfor %}
+{% if features %}
+    # What the model was last shown from the context store.
+    context: dict[str, Any]
+{% endif %}
 
 
 FIELDS = Fields(State{% if defaults %}, {{ defaults | literal }}{% endif %})

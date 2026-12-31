@@ -84,6 +84,8 @@ def openapi(spec: NormalSpec, bound: Bound, results: list[str]) -> dict[str, Any
         "Given": given_schema(spec),
         "Result": result_schema(spec, bound, results),
     }
+    if spec.context.features:
+        schemas |= _snapshots(spec)
     if gates:
         questions = {f"{_camel(step.id)}Question": _question(step, spec, bound) for step in gates}
         schemas |= questions
@@ -129,6 +131,10 @@ def openapi(spec: NormalSpec, bound: Bound, results: list[str]) -> dict[str, Any
         },
         "/v1/cases/{case}/cancel": {"post": _operation("cancel", "Stop a case", start)},
     }
+    if spec.context.features:
+        summary = "What the case knew from the context store each time the model was asked"
+        seen = _operation("context", summary, f"{start} or {approve}", posts=False, gives="Known")
+        paths["/v1/cases/{case}/context"] = {"get": seen}
     if not gates:
         del paths["/v1/cases/{case}/decision"]
     for path, operations in paths.items():
@@ -166,11 +172,53 @@ def _question(step: ApprovalStep, spec: NormalSpec, bound: Bound) -> Schema:
             "items": {"type": "string", "enum": sorted(bound.missing[step.id])},
             "description": "Other agents that gave no answer. Do not take that for a good one",
         }
+    if spec.context.features:
+        parts["context"] = {"anyOf": [_ref("Snapshot"), {"type": "null"}]}
     return {"type": "object", "properties": parts, "required": list(parts)}
 
 
+def _snapshots(spec: NormalSpec) -> dict[str, Schema]:
+    """What a case knew. It stays the same when the store has new values."""
+    feature = {
+        "value": {"type": ["number", "boolean", "null"]},
+        "event_time": {**TEXT, "description": "The moment the value was true for"},
+        "version": {**TEXT, "description": "Changes with the way the feature is calculated"},
+        "run": {**TEXT, "description": "The calculation, as OpenLineage names it"},
+        "unusable": {**TEXT, "description": "Why the model was not shown the value"},
+    }
+    snapshot = {
+        "taken_at": TEXT,
+        "about": {"type": "object"},
+        "features": _ref("Features"),
+    }
+    names = spec.context.features
+    step = {"step": TEXT, "release": TEXT, **snapshot}
+    return {
+        "Feature": {"type": "object", "properties": feature, "required": ["value"]},
+        "Features": {
+            "type": "object",
+            "properties": {name: _ref("Feature") for name in names},
+        },
+        "Snapshot": {"type": "object", "properties": snapshot, "required": list(snapshot)},
+        "KnownAtStep": {"type": "object", "properties": step, "required": list(step)},
+        "Known": {
+            "type": "object",
+            "properties": {
+                "case": TEXT,
+                "snapshots": {"type": "array", "items": _ref("KnownAtStep")},
+            },
+            "required": ["case", "snapshots"],
+        },
+    }
+
+
 def _operation(
-    name: str, summary: str, scope: str, body: str | None = None, posts: bool = True
+    name: str,
+    summary: str,
+    scope: str,
+    body: str | None = None,
+    posts: bool = True,
+    gives: str = "Case",
 ) -> dict[str, Any]:
     found: dict[str, Any] = {
         "operationId": name,
@@ -178,7 +226,7 @@ def _operation(
         "description": f"Needs the scope {scope}.",
         "parameters": [],
         "responses": {
-            "202" if posts else "200": _content("The case", "Case"),
+            "202" if posts else "200": _content("The case", gives),
             "default": {
                 "description": "Nothing has changed, unless the status is 502",
                 "content": {"application/problem+json": {"schema": _ref("Problem")}},
