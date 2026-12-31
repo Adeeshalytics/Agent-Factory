@@ -13,7 +13,7 @@ from jinja2 import Environment, PackageLoader, StrictUndefined
 from forge.generate import sdk
 from forge.generate.api import agent_card, openapi
 from forge.generate.bind import Bound, in_order
-from forge.generate.contracts import KEY, Contract, Kind, ask, kind_of_field
+from forge.generate.contracts import KEY, Contract, Kind, Schema, ask, kind_of_field
 from forge.spec.models import END, AgentStep, ApprovalStep, CodeStep, LlmStep, ToolsStep
 from forge.spec.normal import NormalSpec
 
@@ -48,6 +48,7 @@ def render(
     contracts: dict[str, Contract],
     bound: Bound,
     results: list[str],
+    features: list[Schema],
 ) -> dict[str, str]:
     """Every file by its path next to agent.yaml."""
     environment = Environment(
@@ -79,6 +80,11 @@ def render(
         "writes": sorted(name for name, tool in spec.tools.items() if tool.access == "write"),
         "prompts": {step.id: prompts[step.prompt] for step in steps if isinstance(step, LlmStep)},
         "paths": paths(spec),
+        "features": [{n: v for n, v in each.items() if n != "description"} for each in features],
+        "keys": {
+            name: spec.context.keys.get(name, name).split(".")
+            for name in sorted({each["by"] for each in features})
+        },
         "llm_steps": [step for step in steps if isinstance(step, LlmStep)],
         "code_steps": [step for step in steps if isinstance(step, CodeStep)],
     }

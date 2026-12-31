@@ -12,6 +12,7 @@ from forge.lock.release import Release
 from forge.spec.load import Problem, SpecError, explain
 from forge.spec.models import Identifier, Part, Slug
 from forge.spec.source import Issue, SourceError, read_source
+from runtime.context import CALL
 
 FOLDER = "scenarios"
 
@@ -33,7 +34,8 @@ class Scenario(Part):
     critical: bool = False
     given: dict[Identifier, JsonValue] = {}
     # What each tool returns. With a list, the first call gets the first result, and so on. Another
-    # agent is here too, as ask_<card>. Nothing at all, {}, means that it did not answer.
+    # agent is here too, as ask_<card>. Nothing at all, {}, means that it did not answer. So are the
+    # features, as read_context. One that is left out has no value.
     tools: dict[Identifier, Result | list[Result]] = {}
     # What people answer, in order.
     answers: list[str] = []
@@ -79,11 +81,25 @@ def read_scenarios(path: Path, release: Release) -> list[Scenario]:
     return scenarios
 
 
+def _features(names: list[str]) -> dict[str, Any]:
+    """Each with a value, a reason why it is not usable, or both."""
+    feature = {
+        "type": "object",
+        "properties": {"value": {"type": ["number", "boolean"]}, "unusable": {"type": "string"}},
+        "minProperties": 1,
+        "additionalProperties": False,
+    }
+    known = dict.fromkeys(names, feature)
+    return {"type": "object", "properties": known, "additionalProperties": False}
+
+
 def _check(scenario: Scenario, release: Release) -> Iterator[Issue]:
     """A misspelt name under "never" would otherwise pass for good."""
     state = release.spec.state
     agents = {ask(name): card for name, card in release.agents.items()}
     schemas = {**release.tools, **agents}
+    if release.features:
+        schemas[CALL] = {"outputSchema": _features(sorted(release.features))}
     needed = {name for name, field in state.items() if field.required and field.default is None}
     for name in sorted(needed - scenario.given.keys()):
         yield Issue(("given",), f'"{name}" is missing')

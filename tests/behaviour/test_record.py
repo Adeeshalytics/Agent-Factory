@@ -49,6 +49,30 @@ def test_a_paused_case_becomes_a_scenario(tmp_path: Path) -> None:
     assert "open_case left no result behind, so the scenario has a made-up one" in copy.notes
 
 
+def test_what_the_case_knew_comes_along_without_whom_and_when(tmp_path: Path) -> None:
+    where = {"event_time": "2026-01-01T00:00:00+00:00", "version": "v1", "run": "run-1"}
+    known = {
+        "taken_at": "2026-01-01T00:00:00+00:00",
+        "about": {"customer_id": "c-77"},
+        "features": {
+            "amount_vs_usual": {"value": 0.5, **where, "unusable": "it is too old"},
+            "new_device": {"value": False, **where},
+            "countries_7d": {"value": None, "unusable": "there is no value"},
+        },
+    }
+    steps = [*PAUSED[:2], {"step": "assess", "wrote": {"risk": "low", "context": known}}]
+    path = tmp_path / "case.yaml"
+    path.write_text(copy_case(RELEASE, steps, []).to_text("case-1", False), encoding="utf-8")
+
+    [scenario] = read_scenarios(path, RELEASE)
+
+    assert scenario.tools["read_context"] == {
+        "amount_vs_usual": {"value": 0.5, "unusable": "it is too old"},
+        "new_device": {"value": False},
+    }
+    assert "c-77" not in path.read_text() and "run-1" not in path.read_text()
+
+
 def test_a_text_that_matters_can_be_kept() -> None:
     copy = copy_case(RELEASE, PAUSED, keep=["note"])
     text = copy.to_text("case-1", critical=False)

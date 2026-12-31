@@ -23,7 +23,8 @@ from psycopg import Connection, sql
 from psycopg.rows import DictRow
 from psycopg.types.json import Json, Jsonb
 
-from runtime.service.leases import Lease, LeaseLost, holding
+from runtime.context import Snapshot, keeping
+from runtime.service.leases import Lease, LeaseLost, held, holding
 from runtime.service.problems import Refused
 from runtime.service.store import Pool, create_tables
 from runtime.tracing import request_trace, traceparent
@@ -173,6 +174,17 @@ class Cases:
             for task in state.tasks
         ]
 
+    def known(self, case: str) -> list[dict[str, Any]]:
+        """What the case knew from the context store at each step, oldest first."""
+        self.get(case, check_mine=False)
+        with self._pool.connection() as db:
+            rows = db.execute(
+                "SELECT step, release, snapshot FROM context_snapshots"
+                " WHERE agent = %s AND case_id = %s ORDER BY number, step",
+                [self._agent, case],
+            ).fetchall()
+        return [{"step": r["step"], "release": r["release"], **r["snapshot"]} for r in rows]
+
     # What the workers do
 
     def work(self) -> bool:
@@ -197,7 +209,7 @@ class Cases:
             log.warning("case %s was left behind: attempt %d", case, lease.attempt)
         self._busy.add(lease)
         try:
-            with holding(lease):
+            with holding(lease), keeping(self._keep_snapshot):
                 is_hopeless = lease.attempt > MAX_ATTEMPTS
                 self._settle(case, "WorkerLost" if is_hopeless else self._run(job), lease)
         except LeaseLost:
@@ -498,6 +510,19 @@ class Cases:
             log.exception("case %s failed", case)
             return type(error).__name__
         return None
+
+    def _keep_snapshot(self, case: str, step: str, number: int, snapshot: Snapshot) -> None:
+        """If the step runs again after a crash, what it saw then replaces this."""
+        lease = held()
+        with self._pool.connection() as db, db.transaction():
+            if lease is not None:
+                lease.check(db.cursor())
+            db.execute(
+                "INSERT INTO context_snapshots (agent, case_id, step, number, release, snapshot)"
+                " VALUES (%s, %s, %s, %s, %s, %s) ON CONFLICT (agent, case_id, number, step)"
+                " DO UPDATE SET release = excluded.release, snapshot = excluded.snapshot",
+                [self._agent, case, step, number, self._release, Jsonb(snapshot)],
+            )
 
     def _is_cancelled(self, case: str) -> bool:
         with self._pool.connection() as db:

@@ -43,9 +43,9 @@ REFUSED = {
     ),
     "output has the wrong type": (
         SPEC,
-        "customer: {type: object}",
-        "customer: {type: string}",
-        '"get_customer" returns a "customer" of another type than the state field',
+        "transactions: {type: array}",
+        "transactions: {type: string}",
+        '"get_transactions" returns a "transactions" of another type than the state field',
     ),
     "write tool called a read": (
         SPEC,
@@ -65,11 +65,47 @@ REFUSED = {
         '"key": {',
         'write tool "open_case" takes no "idempotency_key"',
     ),
-    "context": (
+    "documents": (
         SPEC,
-        "guardrails:",
-        "context: {features: [new_device]}\nguardrails:",
-        '"context" cannot be generated yet',
+        "  keys: {customer_id: customer.id}",
+        "  keys: {customer_id: customer.id}\n  documents: {collection: policy}",
+        '"documents" cannot be generated yet',
+    ),
+    "feature that the store does not have": (
+        SPEC,
+        "features: [amount_vs_usual,",
+        "features: [mood,",
+        'the context store has no feature "mood"',
+    ),
+    "feature without a way to look it up": (
+        SPEC,
+        "  keys: {customer_id: customer.id}\n",
+        "",
+        'say under "keys" where the state holds the "customer_id" that features are found by',
+    ),
+    "key that no feature needs": (
+        SPEC,
+        "customer_id: customer.id}",
+        "customer_id: customer.id, device_id: alert_id}",
+        'no feature is found by "device_id", which is under "keys"',
+    ),
+    "features that nobody defined": (
+        "features.json",
+        '"features": [',
+        '"figures": [',
+        "features.json is not a list of features",
+    ),
+    "state field that is already taken": (
+        SPEC,
+        "  case_ref: {type: string}",
+        "  case_ref: {type: string}\n  context: {type: string}",
+        'rename the state field "context": a case keeps there what it knew',
+    ),
+    "features that no model reads": (
+        SPEC,
+        "{id: assess, type: llm, prompt: prompts/assess.md, output: [risk], next: analyst_check}",
+        "{id: assess, type: code, function: own.rate, output: [risk], next: analyst_check}",
+        "only a model reads features, and no step asks one",
     ),
     "second agent": (
         SPEC,

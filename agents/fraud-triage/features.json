@@ -1,0 +1,44 @@
+{
+  "features": [
+    {
+      "by": "customer_id",
+      "description": "The latest payment, divided by the average of the 30 days before it",
+      "max_age": 900,
+      "name": "amount_vs_usual",
+      "type": "number",
+      "version": "sha256:ce45ae6c0daea4d55818898ec3adac2ec4f27049254ec431d82054f51464fc9e"
+    },
+    {
+      "by": "customer_id",
+      "description": "The average payment of the last 30 days",
+      "max_age": 86400,
+      "name": "avg_amount_30d",
+      "type": "number",
+      "version": "sha256:289d8511055f0a8fef7721d6b79de8a15c53c8faea0dbbfe8ba1703d4245e79c"
+    },
+    {
+      "by": "customer_id",
+      "description": "In how many countries the customer paid in the last 7 days",
+      "max_age": 86400,
+      "name": "countries_7d",
+      "type": "integer",
+      "version": "sha256:72dbeb82a2ec68a5b2a507466f8854cbacce27d3d4ecf6ac080f9af940cf6981"
+    },
+    {
+      "by": "customer_id",
+      "description": "Whether the latest payment came from a device that the customer had not used before",
+      "max_age": 900,
+      "name": "new_device",
+      "type": "boolean",
+      "version": "sha256:ca37bd63be342006f3565e99f9f1d390a6b32a48640f63701619801831aca10d"
+    },
+    {
+      "by": "customer_id",
+      "description": "How many payments the customer made in the last 24 hours",
+      "max_age": 900,
+      "name": "txn_count_24h",
+      "type": "integer",
+      "version": "sha256:caad1feafe5d736edbf689786d286a7df54be59630f8226e23cdde93eb1ad004"
+    }
+  ]
+}

@@ -63,7 +63,9 @@ def test_two_agents_finish_a_case_together(sanctions: Sanctions) -> None:
         paused = graph.invoke({"alert_id": "alert-4"}, CONFIG)
 
     # Nothing about the transfer is unusual. It is what the other agent said that counts.
-    assert paused["__interrupt__"][0].value == {
+    shown = paused["__interrupt__"][0].value
+    del shown["context"]
+    assert shown == {
         "alert_id": "alert-4",
         "risk": "high",
         "sanctions": "match",
@@ -82,7 +84,9 @@ def test_a_case_goes_on_without_the_other_agent_and_says_so(
 
     paused = graph.invoke({"alert_id": "alert-4"}, CONFIG)
 
-    assert paused["__interrupt__"][0].value == {
+    shown = paused["__interrupt__"][0].value
+    del shown["context"]
+    assert shown == {
         "alert_id": "alert-4",
         # Low without the missing answer.
         "risk": "medium",

@@ -23,6 +23,8 @@ jobs:
       - run: uv run ruff check .
       - run: uv run ruff format --check .
       - run: uv run mypy
+      - run: uv run --locked mypy
+        working-directory: context-store
       - uses: actions/setup-node@v7.2.0
         with:
           node-version: 24
@@ -40,7 +42,7 @@ jobs:
       matrix:
         include:
           - part: units
-            tests: agents tests --ignore=tests/apply --ignore=tests/crash
+            tests: agents tests --ignore=tests/apply --ignore=tests/context --ignore=tests/crash
           - part: deployments
             tests: tests/apply
           - part: crashes
@@ -55,3 +57,20 @@ jobs:
           node-version: 24
       - run: docker compose up -d --build --wait
       - run: uv run pytest ${{ matrix.tests }}
+
+  context:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    name: test (context)
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: astral-sh/setup-uv@v10.4.2
+      - run: uv sync --locked
+      - run: docker compose --profile context up -d --build --wait
+        env:
+          REFRESH_SECONDS: 5
+      - run: uv run --locked pytest
+        working-directory: context-store
+      - run: uv run pytest tests/context
+      - if: failure()
+        run: docker compose --profile context logs --tail 100 context-jobs context-store lineage kafka storage

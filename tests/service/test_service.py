@@ -164,7 +164,9 @@ def test_a_case_pauses_and_finishes(running: Running) -> None:
     waiting = running.http.get(f"/v1/cases/{case}").json()
     assert waiting["step"] == "analyst_check"
     known = {"alert_id": "alert-1", "risk": "medium", "sanctions": "clear"}
-    assert waiting["question"] == {**known, "missing": []}
+    question = waiting["question"]
+    assert question.pop("context")["about"] == {"customer_id": "customer-1"}
+    assert question == {**known, "missing": []}
 
     done = running.answer(case).json()
 
@@ -311,6 +313,7 @@ def test_the_check_names_a_missing_tool_server(running: Running) -> None:
     assert problems == [
         'no address is set for the tool server "bank"',
         'no address is set for the agent "sanctions-check"',
+        "no address is set for the context store",
     ]
 
 

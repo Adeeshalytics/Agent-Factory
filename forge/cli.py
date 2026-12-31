@@ -20,7 +20,7 @@ from forge.behaviour.run import RunError, run_new, run_old
 from forge.behaviour.scenarios import FOLDER, load_scenarios, read_scenarios
 from forge.behaviour.score import failures, judge, settle, why
 from forge.generate.build import GenerateError, generate
-from forge.generate.contracts import fetch, fetch_card
+from forge.generate.contracts import fetch, fetch_card, fetch_features
 from forge.lock.release import (
     LockError,
     current,
@@ -135,6 +135,25 @@ def fetch_card_command(
         typer.echo(str(error), err=True)
         raise typer.Exit(1) from None
     _save(spec.parent / "cards" / f"{card}.json", found)
+
+
+@app.command(name="fetch-features")
+def fetch_features_command(
+    spec: Annotated[Path, typer.Argument(help="Path to agent.yaml")],
+    url: Annotated[str, typer.Argument(help="Address of the context store")],
+) -> None:
+    """Save what the features of a context store mean, for generate to build from."""
+    try:
+        if not load_spec(spec).context.features:
+            raise ValueError(f"{spec} uses no features")
+        found = fetch_features(url)
+    except (SpecError, ValueError) as error:
+        typer.echo(str(error), err=True)
+        raise typer.Exit(FAILED) from None
+    except Exception as error:
+        typer.echo(f"cannot list the features at {url}: {error}", err=True)
+        raise typer.Exit(FAILED) from None
+    _save(spec.parent / "features.json", found)
 
 
 def _save(path: Path, contract: dict[str, Any]) -> None:

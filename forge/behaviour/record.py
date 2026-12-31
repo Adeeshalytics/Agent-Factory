@@ -11,6 +11,7 @@ from forge.generate.contracts import Schema, ask, kind_of_schema
 from forge.generate.render import sample
 from forge.lock.release import Release
 from forge.spec.models import ApprovalStep, LlmStep
+from runtime.context import CALL, FIELD
 
 
 @dataclass
@@ -59,6 +60,7 @@ def copy_case(release: Release, steps: list[dict[str, Any]], keep: list[str]) ->
     calls = bind(spec, release.contracts).calls
     given: dict[str, Any] = {}
     results: dict[str, list[dict[str, Any]]] = {}
+    seen: list[dict[str, Any]] = []
     answers = []
     asks = False
     for each in steps:
@@ -67,7 +69,10 @@ def copy_case(release: Release, steps: list[dict[str, Any]], keep: list[str]) ->
             given |= wrote
             continue
         step = spec.steps[name]
-        if isinstance(step, ApprovalStep):
+        if isinstance(step, LlmStep) and release.features:
+            if FIELD in wrote:
+                seen.append(_features(wrote[FIELD]))
+        elif isinstance(step, ApprovalStep):
             asks = True
             answers += wrote.values()
         elif wrote:
@@ -97,6 +102,8 @@ def copy_case(release: Release, steps: list[dict[str, Any]], keep: list[str]) ->
             for result in all_results
         ]
         tools[tool] = filled[0] if len(filled) == 1 else filled
+    if seen:
+        tools[CALL] = seen[0] if len(seen) == 1 else seen
     needed = [n for n, f in spec.state.items() if f.required and f.default is None]
     given = {name: hide(given.get(name, "removed"), name) for name in [*given, *needed]}
     if hide.made:
@@ -122,6 +129,16 @@ def copy_case(release: Release, steps: list[dict[str, Any]], keep: list[str]) ->
         calls=[tool for tool in called if tool not in writes],
         notes=notes,
     )
+
+
+def _features(snapshot: dict[str, Any]) -> dict[str, Any]:
+    """Only what decides how the case goes. Not whom it is about, or when."""
+    parts = ("value", "unusable")
+    kept = {
+        name: {part: found[part] for part in parts if found.get(part) is not None}
+        for name, found in snapshot["features"].items()
+    }
+    return {name: found for name, found in kept.items() if "value" in found}
 
 
 class _Hide:

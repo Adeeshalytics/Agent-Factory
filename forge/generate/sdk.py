@@ -65,6 +65,13 @@ def _type(
     return " | ".join(names[each] for each in types)
 
 
+def _type_name(operation: dict[str, Any]) -> str:
+    """What a request that went well is answered with."""
+    good = next(answer for status, answer in operation["responses"].items() if status != "default")
+    schema = next(iter(good["content"].values()))["schema"]
+    return str(schema["$ref"]).rsplit("/", 1)[-1]
+
+
 def parts(api: dict[str, Any]) -> dict[str, Any]:
     """What the templates need: the named types, and one method for each operation."""
     types = []
@@ -88,6 +95,7 @@ def parts(api: dict[str, Any]) -> dict[str, Any]:
                     "path": path,
                     "of_case": "{case}" in path,
                     "body": schema,
+                    "gives": _type_name(operation),
                 }
             )
     return {"api": api, "types": types, "operations": operations}

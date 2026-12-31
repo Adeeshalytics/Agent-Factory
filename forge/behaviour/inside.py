@@ -27,6 +27,8 @@ class Recorded:
     def call(self, tool: str, arguments: dict[str, Any]) -> Any:
         earlier = self.calls.count(tool)
         self.calls.append(tool)
+        if tool == "read_context" and tool not in self._results:
+            return {}  # The context store knows nothing about this customer.
         if not self._results.get(tool):
             raise LookupError(f'the scenario has no result for the tool "{tool}"')
         return self._results[tool][min(earlier, len(self._results[tool]) - 1)]

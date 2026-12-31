@@ -14,6 +14,7 @@ from fastapi import APIRouter, Depends, FastAPI, Header, Request
 from pydantic import BaseModel, ConfigDict
 
 from runtime.agents import Agent
+from runtime.context import ContextStore, definition_hash
 from runtime.models import redact
 from runtime.service.cases import Asked, Cases
 from runtime.service.problems import Refused, add_problems
@@ -67,6 +68,7 @@ def create_app(
     hidden: list[str],
     agents: Mapping[str, Agent] | None = None,
     about: Mapping[str, dict[str, Any]] | None = None,
+    store: ContextStore | None = None,
 ) -> FastAPI:
     app = FastAPI(title=lock["spec"]["name"], version=lock["spec"]["version"])
     add_problems(app, "release", trust_traces=True)
@@ -102,6 +104,10 @@ def create_app(
     def get(case: str) -> dict[str, Any]:
         return cases.get(case)
 
+    @callers.get("/cases/{case}/context")
+    def known(case: str) -> dict[str, Any]:
+        return {"case": case, "snapshots": redact(cases.known(case), hidden)}
+
     @callers.post("/cases/{case}/decision", status_code=202)
     def decide(case: str, given: Answer, asked: AskedNow) -> dict[str, Any]:
         return cases.answer(case, given.answer, asked)
@@ -126,7 +132,9 @@ def create_app(
     def check(cases_of: str | None = None) -> dict[str, list[str]]:
         lost = cases.lost(cases_of) if cases_of else []
         problems, notes = _agent_problems(agents or {}, lock)
-        return {"problems": [*_tool_problems(servers, lock), *problems, *lost], "notes": notes}
+        more, others = _feature_problems(store, lock)
+        problems = [*_tool_problems(servers, lock), *problems, *more, *lost]
+        return {"problems": problems, "notes": [*notes, *others]}
 
     @admin.get("/cases/{case}/record")
     def record(case: str) -> dict[str, Any]:
@@ -165,6 +173,30 @@ def _tool_problems(servers: Mapping[str, McpServer], lock: dict[str, Any]) -> li
             elif offered[name] != lock["tools"][name]:
                 problems.append(f'tool "{name}" is not the one this release was built for')
     return problems
+
+
+def _feature_problems(
+    store: ContextStore | None, lock: dict[str, Any]
+) -> tuple[list[str], list[str]]:
+    """Features that mean something else than this release expects. Like an agent, a store may be
+    away."""
+    wanted = lock.get("features", {})
+    if not wanted:
+        return [], []
+    if store is None:
+        return ["no address is set for the context store"], []
+    try:
+        offered = {each["name"]: definition_hash(each) for each in store.definitions()}
+    except Exception as error:
+        reason = type(error).__name__
+        return [], [f"the context store does not answer, so cases know no features: {reason}"]
+    return [
+        f'the feature "{name}" is not the one this release was built for'
+        if name in offered
+        else f'the context store has no feature "{name}"'
+        for name in sorted(wanted)
+        if offered.get(name) != wanted[name]
+    ], []
 
 
 def _agent_problems(

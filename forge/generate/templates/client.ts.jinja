@@ -68,8 +68,8 @@ export class Client {
   /** {{ operation.summary }} */
   {{ operation.name }}({% if operation.of_case %}id: string, {% endif %}
 {%- if operation.body %}body: {{ operation.body | typescript_type }}, {% endif %}
-{%- if operation.method == "POST" %}key: string = crypto.randomUUID(){% endif %}): Promise<Case> {
-    return this.#send({{ operation.method | literal }}, `{{ operation.path | replace("{case}", "${encodeURIComponent(id)}") }}`
+{%- if operation.method == "POST" %}key: string = crypto.randomUUID(){% endif %}): Promise<{{ operation.gives }}> {
+    return this.#send<{{ operation.gives }}>({{ operation.method | literal }}, `{{ operation.path | replace("{case}", "${encodeURIComponent(id)}") }}`
 {%- if operation.body %}, body{% elif operation.method == "POST" %}, undefined{% endif %}
 {%- if operation.method == "POST" %}, key{% endif %});
   }
@@ -86,7 +86,7 @@ export class Client {
     }
   }
 
-  async #send(method: string, path: string, body?: unknown, key?: string): Promise<Case> {
+  async #send<T>(method: string, path: string, body?: unknown, key?: string): Promise<T> {
     for (let attempt = 1; ; attempt++) {
       const headers: Record<string, string> = { Authorization: `Bearer ${await this.#token()}` };
       if (key !== undefined) headers["Idempotency-Key"] = key;
@@ -98,7 +98,7 @@ export class Client {
       let pause = 250 * 2 ** attempt;
       try {
         const answer = await fetch(this.#url + path, request);
-        if (answer.ok) return (await answer.json()) as Case;
+        if (answer.ok) return (await answer.json()) as T;
         const again = [429, 502, 503].includes(answer.status);
         if (!again || attempt >= this.#tries) throw await refusal(answer);
         pause = Number(answer.headers.get("Retry-After") ?? pause / 1000) * 1000;

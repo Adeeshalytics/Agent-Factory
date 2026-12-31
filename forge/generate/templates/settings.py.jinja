@@ -1,5 +1,7 @@
 """Fixed values of this release."""
 
+from typing import Any
+
 from runtime.models import ModelSettings
 
 NAME = {{ spec.name | literal }}
@@ -8,3 +10,7 @@ SPEC_HASH = {{ spec.hash | literal }}
 MODEL = ModelSettings(provider={{ spec.model.provider | literal }}, name={{ spec.model.name | literal }}, temperature={{ spec.model.temperature }})
 # Never sent to the model.
 REDACT: list[str] = {{ spec.guardrails.redact | literal }}
+{% if features %}
+# What the context store has to mean by each feature.
+FEATURES: list[dict[str, Any]] = [{% for each in features %}{{ each | literal }}, {% endfor %}]
+{% endif %}

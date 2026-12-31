@@ -16,11 +16,12 @@ def test_together_and_with_one_switched_off(demo: Demo, sanctions: Demo) -> None
     demo.plan()
     first = demo.apply()
     assert first.exit_code == 0, first.output
-    assert "note:" not in first.stdout
+    assert 'note: the agent "sanctions-check"' not in first.stdout
     opened_before = bank_count(demo)
 
     together = demo.start()
     asked = demo.analyst.get(f"/v1/cases/{together}").json()["question"]
+    del asked["context"]
     assert asked == {"alert_id": "alert-4", "risk": "high", "sanctions": "match", "missing": []}
     done = demo.answer(together, "escalate")
     assert (done["status"], done["result"]["sanctions"]) == ("finished", "match")
@@ -42,6 +43,7 @@ def test_together_and_with_one_switched_off(demo: Demo, sanctions: Demo) -> None
         alone = demo.start()
         assert time.monotonic() - began < 45
         asked = demo.analyst.get(f"/v1/cases/{alone}").json()["question"]
+        del asked["context"]
         assert asked == {
             "alert_id": "alert-4",
             "risk": "medium",

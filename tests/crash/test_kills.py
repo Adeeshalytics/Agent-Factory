@@ -63,7 +63,13 @@ def test_a_worker_can_die_at_any_moment(checkpoint_tables: None) -> None:
 
     places = Counter(where for where, _ in found)
     print(places)
-    for tool in ("get_customer", "get_transactions", "ask_sanctions_check", "open_case"):
+    for tool in (
+        "get_customer",
+        "get_transactions",
+        "ask_sanctions_check",
+        "read_context",
+        "open_case",
+    ):
         assert (places[f"before {tool}"], places[f"after {tool}"]) == (1, 1)
     assert places["after saving a checkpoint"] >= 6
     assert places["after the last change, not committed"] == places["after the last change"] == 2

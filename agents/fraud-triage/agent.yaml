@@ -1,6 +1,6 @@
 apiVersion: agent/v1
 name: fraud-triage
-version: 2.1.0
+version: 2.2.0
 description: Rates the risk of a fraud alert and opens a case at the bank if an analyst agrees.
 
 model:
@@ -20,6 +20,10 @@ tools:
   - {name: get_customer, server: bank, access: read}
   - {name: get_transactions, server: bank, access: read}
   - {name: open_case, server: bank, access: write, approval: analyst_check}
+
+context:
+  features: [amount_vs_usual, avg_amount_30d, countries_7d, new_device, txn_count_24h]
+  keys: {customer_id: customer.id}
 
 steps:
   - {id: gather_context, type: tools, use: [get_customer, get_transactions], next: check_sanctions}

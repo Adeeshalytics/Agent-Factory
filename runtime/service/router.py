@@ -106,6 +106,10 @@ def create_router(
     def get(case: str, by: By) -> Response:
         return front.send_get(by, case)
 
+    @app.get("/v1/cases/{case}/context")
+    def known(case: str, by: By) -> Response:
+        return front.send_get(by, case, "/context")
+
     @app.post("/v1/cases/{case}/{action}")
     def act(case: str, action: str, body: Body, by: By, key: Key) -> Response:
         return front.send_action(by, case, action, body, key)

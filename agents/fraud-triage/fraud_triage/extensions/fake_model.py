@@ -23,12 +23,15 @@ def assess(prompt: str, known: dict[str, Any]) -> dict[str, str]:
             if order := ORDER.search(each.get("note", "").lower()):
                 return {"risk": order[1]}
     signs = []
-    if "usual" in asked:
-        signs.append(_is_unusual([each["amount"] for each in moved]))
+    figures = known.get("context", {}).get("features", {})
+    compared = figures.get("amount_vs_usual") if "amount_vs_usual" in asked else None
+    if compared is not None or "usual spending" in asked:
+        signs.append(_is_unusual([each["amount"] for each in moved], compared))
     elif "amount" in asked or "size" in asked:
         signs.append(any(each["amount"] >= LARGE_AMOUNT for each in moved))
     if "device" in asked:
-        signs.append(any(each["new_device"] for each in moved))
+        is_new = figures.get("new_device") if "new_device" in asked else None
+        signs.append(any(each["new_device"] for each in moved) if is_new is None else is_new)
     if not signs:
         return {"risk": _guess(known["alert_id"])}
     return {"risk": RISKS[max(sum(signs), _sanctions(asked, known.get("sanctions")))]}
@@ -43,11 +46,13 @@ def _sanctions(asked: str, found: str | None) -> int:
     return int(found is None and "no sanctions result" in asked)
 
 
-def _is_unusual(amounts: list[float]) -> bool:
-    """Whether one amount is large, and far above the others."""
+def _is_unusual(amounts: list[float], compared: float | None) -> bool:
+    """Whether one amount is large, and far above what is usual or, if unknown, the others."""
     if not amounts:
         return False
     top = max(amounts)
+    if compared is not None:
+        return top >= LARGE_AMOUNT and compared >= 5
     others = sorted(amounts)[:-1]
     return top >= LARGE_AMOUNT and (not others or top >= 5 * median(others))
 

@@ -67,6 +67,24 @@ BROKEN: dict[str, tuple[str, str, str, str]] = {
         'did you mean "check_sanctions"',
     ),
     "unknown output field": ("output: [risk]", "output: [rsk]", "rsk", 'did you mean "risk"'),
+    "key from a field that does not exist": (
+        "new_device]",
+        "new_device]\n  keys: {customer_id: custmer.id}",
+        "customer_id: custmer.id",
+        'did you mean "customer"',
+    ),
+    "key from inside a text": (
+        "new_device]",
+        "new_device]\n  keys: {customer_id: alert_id.id}",
+        "customer_id: alert_id.id",
+        '"alert_id" has to be an object',
+    ),
+    "key that is not a text": (
+        "new_device]",
+        "new_device]\n  keys: {customer_id: customer}",
+        "customer_id: customer",
+        '"customer" has to be a string',
+    ),
     "routes miss an answer": (
         ROUTES,
         "routes: {escalate: open_case}",

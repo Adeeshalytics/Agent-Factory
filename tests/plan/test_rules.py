@@ -136,9 +136,9 @@ def forget_case_ref(parts: Parts) -> None:
     parts.returns("open_case").update(properties={}, required=[])
 
 
-def features(**hashes: str) -> Change:
+def features(keys: dict[str, str] | None = None, **hashes: str) -> Change:
     def change(parts: Parts) -> None:
-        parts.spec["context"] = {"features": list(hashes)}
+        parts.spec["context"] = {"features": list(hashes), "keys": keys or {}}
         parts.features = hashes
 
     return change
@@ -498,6 +498,12 @@ RULES = {
         [(WARNING, 'the definition of feature "spend" changed')],
         PATCH,
         before=features(spend="1"),
+    ),
+    "features looked up by something else": Rule(
+        features(keys={"customer_id": "customer.id"}, spend="1"),
+        [(BEHAVIOUR, "features are looked up by something else")],
+        PATCH,
+        before=features(keys={"customer_id": "customer.number"}, spend="1"),
     ),
     "own code changed": Rule(
         lambda parts: parts.code.update({"extensions/rules.py": "e2"}),

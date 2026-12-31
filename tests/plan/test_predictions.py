@@ -154,6 +154,8 @@ class Server:
         def call(**given: Any) -> Any:
             if name == "ask_sanctions_check":
                 return {"sanctions": "clear"}
+            if name == "read_context":
+                return {}
             sent = {name: value for name, value in given.items() if value is not None}
             validate(sent, self.tools[name]["inputSchema"])
             alert = given["alert_id"]

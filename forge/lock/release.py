@@ -19,6 +19,7 @@ from forge.generate.build import Design, design, outdated
 from forge.generate.contracts import Contract, contracts_of
 from forge.spec.models import Version
 from forge.spec.normal import NormalSpec
+from runtime.context import definition_hash
 
 FORMAT = "release/v1"
 FOLDER = "releases"
@@ -49,7 +50,7 @@ class Release(BaseModel):
     # What the other agents it asks take and give back, as their cards said. Left out if there are
     # none, so that a hash made before this existed still holds.
     agents: dict[str, dict[str, JsonValue]] = Field(default={}, exclude_if=lambda value: not value)
-    # SHA-256 of each feature definition. Empty until there is a context store.
+    # SHA-256 of each feature definition.
     features: dict[str, str] = {}
     # SHA-256 of the generator, the runtime library and every file in extensions/.
     code: dict[str, str] = {}
@@ -163,6 +164,7 @@ def _release(agent: Design) -> Release:
         spec=agent.spec,
         tools=agent.tools,
         agents=agent.cards,
+        features={each["name"]: definition_hash(each) for each in agent.features},
         code=code,
         packages={name: version(name) for name in [*PACKAGES, *more]},
     )

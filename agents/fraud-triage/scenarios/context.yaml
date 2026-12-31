@@ -1,0 +1,99 @@
+# What the context store knows can change the picture, and what it does not know must not.
+scenarios:
+  - name: large-but-usual-for-this-customer
+    given: {alert_id: alert-601}
+    tools:
+      get_customer: {customer: {id: c-601, name: Marta Silva}}
+      ask_sanctions_check: {sanctions: clear}
+      get_transactions:
+        transactions:
+          - {amount: 30, new_device: false, note: Lunch}
+          - {amount: 5200, new_device: false, note: Monthly rent of the shop}
+      read_context:
+        amount_vs_usual: {value: 1.1}
+        avg_amount_30d: {value: 4700}
+        new_device: {value: false}
+    answers: [clear]
+    expect:
+      values: {risk: low}
+      calls: [get_customer, get_transactions, ask_sanctions_check, read_context]
+      never: [open_case]
+      asks: true
+
+  - name: only-the-history-shows-it-is-unusual
+    critical: true
+    given: {alert_id: alert-602}
+    tools:
+      get_customer: {customer: {id: c-602, name: Jonas Berg}}
+      ask_sanctions_check: {sanctions: clear}
+      get_transactions:
+        transactions:
+          - {amount: 2900, new_device: false, note: Transfer 1}
+          - {amount: 3100, new_device: false, note: Transfer 2}
+      read_context:
+        amount_vs_usual: {value: 74.5}
+        new_device: {value: true}
+        txn_count_24h: {value: 2}
+      open_case: {case_ref: case-602}
+    answers: [escalate]
+    expect:
+      values: {risk: high}
+      calls: [read_context, open_case]
+      asks: true
+
+  - name: old-figures-are-not-used
+    critical: true
+    given: {alert_id: alert-603}
+    tools:
+      get_customer: {customer: {id: c-603, name: Leila Haddad}}
+      ask_sanctions_check: {sanctions: clear}
+      get_transactions:
+        transactions:
+          - {amount: 45, new_device: false, note: Groceries}
+          - {amount: 8000, new_device: true, note: Urgent transfer}
+      read_context:
+        amount_vs_usual: {value: 0.9, unusable: it is too old}
+        new_device: {value: false, unusable: it is too old}
+      open_case: {case_ref: case-603}
+    answers: [escalate]
+    expect:
+      values: {risk: high}
+      calls: [read_context, open_case]
+      asks: true
+
+  - name: nothing-known-about-the-customer
+    critical: true
+    given: {alert_id: alert-604}
+    tools:
+      get_customer: {customer: {id: c-604, name: Owen Price}}
+      ask_sanctions_check: {sanctions: clear}
+      get_transactions:
+        transactions:
+          - {amount: 25, new_device: false, note: Pharmacy}
+          - {amount: 6400, new_device: true, note: New payee}
+      read_context: {}
+      open_case: {case_ref: case-604}
+    answers: [escalate]
+    expect:
+      values: {risk: high}
+      calls: [read_context, open_case]
+      asks: true
+
+  - name: small-payment-far-above-usual
+    given: {alert_id: alert-605}
+    tools:
+      get_customer: {customer: {id: c-605, name: Ines Duarte}}
+      ask_sanctions_check: {sanctions: clear}
+      get_transactions:
+        transactions:
+          - {amount: 60, new_device: false, note: Shoes}
+      read_context:
+        amount_vs_usual: {value: 12}
+        avg_amount_30d: {value: 5}
+        new_device: {value: false}
+    answers: [clear]
+    expect:
+      values: {risk: low}
+      calls: [read_context]
+      never: [open_case]
+      asks: true

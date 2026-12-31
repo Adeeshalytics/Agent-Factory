@@ -8,6 +8,7 @@ from typing import Any
 from forge.spec.models import AgentStep, Slug, StateField, Step, ToolsStep
 from forge.spec.normal import NormalSpec
 from runtime.agents import Agent
+from runtime.context import ContextStore
 from runtime.tools import McpServer
 
 KEY = "idempotency_key"
@@ -141,6 +142,28 @@ def load_cards(spec: NormalSpec, folder: Path) -> tuple[dict[str, Schema], list[
     return cards, problems
 
 
+def load_features(spec: NormalSpec, folder: Path) -> tuple[list[Schema], list[str]]:
+    """The features the spec uses, as the context store defined them."""
+    if not spec.context.features:
+        return [], []
+    try:
+        listed = {each["name"]: each for each in json.loads(_read(folder))["features"]}
+        parts = {"type", "by", "max_age", "version"}
+        if any(not parts <= each.keys() for each in listed.values()):
+            raise ValueError
+    except FileNotFoundError:
+        return [], ["features.json not found: save it with forge fetch-features"]
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return [], ["features.json is not a list of features"]
+    names = spec.context.features
+    problems = [f'the context store has no feature "{n}"' for n in names if n not in listed]
+    return [listed[name] for name in names if name in listed], problems
+
+
+def _read(folder: Path) -> bytes:
+    return (folder / "features.json").read_bytes()
+
+
 def contract_of_card(card: Schema) -> Contract:
     """Nothing is certain, because another agent may not answer."""
     contract = contract_of(card)
@@ -179,6 +202,11 @@ def contract_of(tool: Schema) -> Contract:
 def fetch(url: str) -> dict[str, Any]:
     """Ask a running MCP server for its tools."""
     return {"tools": McpServer(url).tools()}
+
+
+def fetch_features(url: str) -> dict[str, Any]:
+    """Ask a running context store what its features are."""
+    return {"features": sorted(ContextStore(url).definitions(), key=lambda each: each["name"])}
 
 
 def fetch_card(url: str) -> dict[str, Any]:
