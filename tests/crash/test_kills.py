@@ -1,6 +1,6 @@
 """Processes that really die, with the real PostgreSQL, MCP server and Spring Boot bank."""
 
-import itertools
+import json
 import os
 import random
 import subprocess
@@ -39,29 +39,29 @@ def references() -> list[str]:
     return [case["reference"] for case in bank_cases() if case["alertId"] == ALERT]
 
 
-def die_and_go_on(moment: int) -> tuple[str, dict[str, Any]]:
-    agent = f"crash-{uuid4()}"
-    died = worker("once", agent, moment, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-    said, errors = died.communicate(timeout=90)
+def once(agent: str, *moment: object) -> str:
+    process = worker("once", agent, *moment, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    said, errors = process.communicate(timeout=90)
     assert said, errors
+    return said.strip()
+
+
+def die_and_go_on(moment: tuple[str, int]) -> dict[str, Any]:
+    agent = f"crash-{uuid4()}"
+    assert once(agent, *moment) == moment[0]
     # Another worker, that knows nothing but what the first one left in the database.
     other = build(agent, 0.5)
     try:
-        return said.strip(), take_to_the_end(other)
+        return take_to_the_end(other)
     finally:
         other._pool.close()
 
 
 def test_a_worker_can_die_at_any_moment(checkpoint_tables: None) -> None:
     before = references()
-    moments = itertools.count(1)
-    found: list[tuple[str, dict[str, Any]]] = []
-    with ThreadPoolExecutor(4) as many:
-        # Until a process lives long enough to finish.
-        while not any(where == "finished finished" for where, _ in found):
-            found += many.map(die_and_go_on, list(itertools.islice(moments, 8)))
-
-    places = Counter(where for where, _ in found)
+    undisturbed = json.loads(once(f"crash-{uuid4()}"))
+    assert undisturbed["status"] == "finished"
+    places = Counter(undisturbed["passed"])
     print(places)
     for tool in (
         "get_customer",
@@ -75,12 +75,17 @@ def test_a_worker_can_die_at_any_moment(checkpoint_tables: None) -> None:
         assert (places[f"before {tool}"], places[f"after {tool}"]) == (1, 1)
     assert places["after saving a checkpoint"] >= 6
     assert places["after the last change, not committed"] == places["after the last change"] == 2
-    for where, case in found:
-        assert (where, case["status"]) == (where, "finished")
+
+    moments = [(place, n + 1) for place, count in places.items() for n in range(count)]
+    with ThreadPoolExecutor(4) as many:
+        found = dict(zip(moments, many.map(die_and_go_on, moments), strict=True))
+    for moment, case in found.items():
+        assert (moment, case["status"]) == (moment, "finished")
         assert case["result"]["decision"] == "escalate"
     opened = references()[len(before) :]
-    assert sorted(opened) == sorted(case["result"]["case_ref"] for _, case in found)
-    assert len(set(opened)) == len(found)
+    # One more for the worker that nobody disturbed.
+    assert len(set(opened)) == len(opened) == len(moments) + 1
+    assert {case["result"]["case_ref"] for case in found.values()} < set(opened)
 
 
 class Crew:

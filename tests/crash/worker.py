@@ -1,9 +1,11 @@
 """Workers for the tests to kill.
 
-worker.py once <agent> <n>  takes one case to its end, but the process dies at its n-th moment
-worker.py serve <agent>     does jobs until it is killed
+worker.py once <agent>              takes one case to its end, and lists the moments it passed
+worker.py once <agent> <place> <n>  the same, but dies the n-th time it is at this place
+worker.py serve <agent>             does jobs until it is killed
 """
 
+import json
 import logging
 import os
 import random
@@ -32,17 +34,23 @@ RESULTS = ("risk", "decision", "case_ref")
 
 
 class Moments:
-    """Counts every moment around a change that others can see, and ends the process at one."""
+    """Every moment around a change that others can see. Ends the process at one of them.
 
-    def __init__(self, last: int = 0) -> None:
-        self._last = last
-        self._count = 0
+    Each place is counted on its own. LangGraph saves in other threads, so the order of the places
+    is not the same every time.
+    """
+
+    def __init__(self, place: str = "", last: int = 0) -> None:
+        self._end = (place, last)
+        self._lock = threading.Lock()
+        self.passed: list[str] = []
 
     def pass_by(self, name: str) -> None:
-        self._count += 1
-        if self._count == self._last:
-            print(name, flush=True)
-            os._exit(9)  # Nothing is closed, rolled back or said.
+        with self._lock:
+            self.passed.append(name)
+            if (name, self.passed.count(name)) == self._end:
+                print(name, flush=True)
+                os._exit(9)  # Nothing is closed, rolled back or said.
 
     @contextmanager
     def around(self, name: str) -> Iterator[None]:
@@ -165,8 +173,10 @@ def work_through(cases: Cases, case: str) -> None:
 if __name__ == "__main__":
     logging.basicConfig(level=logging.WARNING)
     if sys.argv[1] == "once":
-        done = take_to_the_end(build(sys.argv[2], 0.5, Moments(int(sys.argv[3]))))
-        print("finished", done["status"])
+        place, last = (sys.argv[3], int(sys.argv[4])) if len(sys.argv) > 3 else ("", 0)
+        moments = Moments(place, last)
+        done = take_to_the_end(build(sys.argv[2], 0.5, moments))
+        print(json.dumps({"status": done["status"], "passed": moments.passed}))
     else:
         cases = build(sys.argv[2], 2, delay=0.15)
         never = threading.Event()
