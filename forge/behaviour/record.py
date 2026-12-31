@@ -11,7 +11,7 @@ from forge.generate.contracts import Schema, ask, kind_of_schema
 from forge.generate.render import sample
 from forge.lock.release import Release
 from forge.spec.models import ApprovalStep, LlmStep
-from runtime.context import CALL, FIELD
+from runtime.context import CALL, FIELD, SEARCH
 
 
 @dataclass
@@ -61,6 +61,7 @@ def copy_case(release: Release, steps: list[dict[str, Any]], keep: list[str]) ->
     given: dict[str, Any] = {}
     results: dict[str, list[dict[str, Any]]] = {}
     seen: list[dict[str, Any]] = []
+    read: list[list[dict[str, str]]] = []
     answers = []
     asks = False
     for each in steps:
@@ -69,9 +70,11 @@ def copy_case(release: Release, steps: list[dict[str, Any]], keep: list[str]) ->
             given |= wrote
             continue
         step = spec.steps[name]
-        if isinstance(step, LlmStep) and release.features:
-            if FIELD in wrote:
+        if isinstance(step, LlmStep):
+            if FIELD in wrote and release.features:
                 seen.append(_features(wrote[FIELD]))
+            if FIELD in wrote and spec.context.documents:
+                read.append(_passages(wrote[FIELD]))
         elif isinstance(step, ApprovalStep):
             asks = True
             answers += wrote.values()
@@ -104,6 +107,10 @@ def copy_case(release: Release, steps: list[dict[str, Any]], keep: list[str]) ->
         tools[tool] = filled[0] if len(filled) == 1 else filled
     if seen:
         tools[CALL] = seen[0] if len(seen) == 1 else seen
+    if read:
+        # Not everybody who reads the scenarios may read the documents.
+        hidden = [{"passages": [{**p, "text": hide(p["text"], "text")} for p in r]} for r in read]
+        tools[SEARCH] = hidden[0] if len(hidden) == 1 else hidden
     needed = [n for n, f in spec.state.items() if f.required and f.default is None]
     given = {name: hide(given.get(name, "removed"), name) for name in [*given, *needed]}
     if hide.made:
@@ -139,6 +146,11 @@ def _features(snapshot: dict[str, Any]) -> dict[str, Any]:
         for name, found in snapshot["features"].items()
     }
     return {name: found for name, found in kept.items() if "value" in found}
+
+
+def _passages(snapshot: dict[str, Any]) -> list[dict[str, str]]:
+    found = snapshot.get("documents", {}).get("passages", [])
+    return [{"id": each["id"], "text": each["text"]} for each in found]
 
 
 class _Hide:

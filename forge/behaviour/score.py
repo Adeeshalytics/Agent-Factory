@@ -8,6 +8,8 @@ from forge.behaviour.scenarios import Scenario
 from forge.plan.check import Plan, worst_first
 from forge.plan.findings import Finding, Verdict, behaviour, blocked, safe, warning
 from forge.spec.models import Behaviour
+from runtime.citations import CITATIONS
+from runtime.context import FIELD
 
 # What was wrong with each run of each scenario. An empty list is a pass.
 Scores = dict[str, list[list[str]]]
@@ -27,6 +29,13 @@ def score(scenario: Scenario, run: dict[str, Any]) -> list[str]:
     for tool in scenario.expect.never:
         if tool in run["calls"]:
             wrong.append(f"{tool} was called")
+    citations = (run["values"].get(FIELD) or {}).get(CITATIONS) or {"kept": [], "dropped": []}
+    if citations["dropped"]:
+        # Nobody would see the claim, but a model that makes up one source makes up others.
+        wrong.append(f"it made up a citation: {citations['dropped'][0]['reason']}")
+    for passage in scenario.expect.cites:
+        if passage not in [each["passage"] for each in citations["kept"]]:
+            wrong.append(f"{passage} was not cited")
     if scenario.expect.asks is not None and run["asked"] != scenario.expect.asks:
         wrong.append("nobody was asked" if scenario.expect.asks else "a person was asked")
     if scenario.answers and not run["finished"]:

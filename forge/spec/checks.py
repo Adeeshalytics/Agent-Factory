@@ -6,6 +6,7 @@ from difflib import get_close_matches
 
 from forge.spec.models import END, AgentSpec, ApprovalStep, CodeStep, LlmStep, ToolsStep, targets
 from forge.spec.source import Issue, Path
+from runtime.context import PLACE
 
 Graph = dict[str, list[str]]
 
@@ -78,6 +79,16 @@ def _references(spec: AgentSpec) -> Iterator[Issue]:
         if field in spec.state and spec.state[field].type != ("object" if rest else "string"):
             wanted = "an object" if rest else "a string"
             yield Issue(at, f'"{field}" has to be {wanted}')
+    if spec.context.documents and spec.context.documents.query:
+        at = ("context", "documents", "query")
+        query = spec.context.documents.query
+        for place in PLACE.findall(query):
+            field, _, rest = place.partition(".")
+            yield from known("state field", at, field, spec.state)
+            if rest and field in spec.state and spec.state[field].type not in ("object", "array"):
+                yield Issue(at, f'"{field}" has to be an object or a list')
+        if set(PLACE.sub("", query)) & {"{", "}"}:
+            yield Issue(at, 'a "{" or "}" is left over: write {customer.name} for a state field')
     if spec.context.keys and not spec.context.features:
         yield Issue(("context", "keys"), "no feature needs these keys")
 

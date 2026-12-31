@@ -42,6 +42,25 @@
       ]
     },
     {
+      "name": "for-context-store",
+      "protocol": "openid-connect",
+      "attributes": {
+        "include.in.token.scope": "false"
+      },
+      "protocolMappers": [
+        {
+          "name": "audience",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.custom.audience": "context-store",
+            "access.token.claim": "true",
+            "id.token.claim": "false"
+          }
+        }
+      ]
+    },
+    {
       "name": "cases.write",
       "protocol": "openid-connect",
       "attributes": {
@@ -57,6 +76,13 @@
     },
     {
       "name": "agents.admin",
+      "protocol": "openid-connect",
+      "attributes": {
+        "include.in.token.scope": "true"
+      }
+    },
+    {
+      "name": "documents.search",
       "protocol": "openid-connect",
       "attributes": {
         "include.in.token.scope": "true"
@@ -113,7 +139,9 @@
       "directAccessGrantsEnabled": false,
       "defaultClientScopes": [
         "for-sanctions-check",
-        "cases.write"
+        "cases.write",
+        "for-context-store",
+        "documents.search"
       ],
       "optionalClientScopes": []
     }

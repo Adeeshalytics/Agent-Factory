@@ -84,7 +84,7 @@ def openapi(spec: NormalSpec, bound: Bound, results: list[str]) -> dict[str, Any
         "Given": given_schema(spec),
         "Result": result_schema(spec, bound, results),
     }
-    if spec.context.features:
+    if spec.context.features or spec.context.documents:
         schemas |= _snapshots(spec)
     if gates:
         questions = {f"{_camel(step.id)}Question": _question(step, spec, bound) for step in gates}
@@ -131,7 +131,7 @@ def openapi(spec: NormalSpec, bound: Bound, results: list[str]) -> dict[str, Any
         },
         "/v1/cases/{case}/cancel": {"post": _operation("cancel", "Stop a case", start)},
     }
-    if spec.context.features:
+    if spec.context.features or spec.context.documents:
         summary = "What the case knew from the context store each time the model was asked"
         seen = _operation("context", summary, f"{start} or {approve}", posts=False, gives="Known")
         paths["/v1/cases/{case}/context"] = {"get": seen}
@@ -172,7 +172,7 @@ def _question(step: ApprovalStep, spec: NormalSpec, bound: Bound) -> Schema:
             "items": {"type": "string", "enum": sorted(bound.missing[step.id])},
             "description": "Other agents that gave no answer. Do not take that for a good one",
         }
-    if spec.context.features:
+    if spec.context.features or spec.context.documents:
         parts["context"] = {"anyOf": [_ref("Snapshot"), {"type": "null"}]}
     return {"type": "object", "properties": parts, "required": list(parts)}
 
@@ -192,15 +192,26 @@ def _snapshots(spec: NormalSpec) -> dict[str, Schema]:
         "features": _ref("Features"),
     }
     names = spec.context.features
+    required = list(snapshot)
+    more: dict[str, Schema] = {}
+    if spec.context.documents:
+        # Not required, because the snapshot may be from an earlier release.
+        snapshot |= {"documents": _ref("Documents"), "citations": _ref("Citations")}
+        more = _documents()
     step = {"step": TEXT, "release": TEXT, **snapshot}
     return {
+        **more,
         "Feature": {"type": "object", "properties": feature, "required": ["value"]},
         "Features": {
             "type": "object",
             "properties": {name: _ref("Feature") for name in names},
         },
-        "Snapshot": {"type": "object", "properties": snapshot, "required": list(snapshot)},
-        "KnownAtStep": {"type": "object", "properties": step, "required": list(step)},
+        "Snapshot": {"type": "object", "properties": snapshot, "required": required},
+        "KnownAtStep": {
+            "type": "object",
+            "properties": step,
+            "required": ["step", "release", *required],
+        },
         "Known": {
             "type": "object",
             "properties": {
@@ -209,6 +220,44 @@ def _snapshots(spec: NormalSpec) -> dict[str, Schema]:
             },
             "required": ["case", "snapshots"],
         },
+    }
+
+
+def _documents() -> dict[str, Schema]:
+    """What the model was shown of the documents, and what it said about them."""
+
+    def listed(name: str) -> Schema:
+        return {"type": "array", "items": _ref(name)}
+
+    def of(parts: dict[str, Schema], *optional: str) -> Schema:
+        required = [name for name in parts if name not in optional]
+        return {"type": "object", "properties": parts, "required": required}
+
+    passage = {
+        "id": TEXT,
+        "title": TEXT,
+        "section": TEXT,
+        "text": TEXT,
+        "version": {**TEXT, "description": "Changes with the text"},
+    }
+    documents = {
+        "collection": TEXT,
+        "reader": {**TEXT, "description": "Who started the case. Only what they may read is found"},
+        "passages": listed("Passage"),
+        "unusable": {**TEXT, "description": "Why there are no passages"},
+    }
+    citation = {
+        "claim": TEXT,
+        "passage": TEXT,
+        "quote": {**TEXT, "description": "These words are in the passage"},
+    }
+    dropped = {"reason": TEXT}
+    return {
+        "Passage": of(passage, "title", "section", "version"),
+        "Documents": of(documents, "unusable"),
+        "Citation": of(citation),
+        "DroppedCitation": of(dropped),
+        "Citations": of({"kept": listed("Citation"), "dropped": listed("DroppedCitation")}),
     }
 
 

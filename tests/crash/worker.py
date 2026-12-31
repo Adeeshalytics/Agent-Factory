@@ -80,6 +80,9 @@ class Tools(McpTools):
     def read_context(self, **given: Any) -> Any:
         return self._slowly("read_context", super().read_context, given)
 
+    def search_documents(self, **given: Any) -> Any:
+        return self._slowly("search_documents", super().search_documents, given)
+
     def open_case(self, **given: Any) -> Any:
         return self._slowly("open_case", super().open_case, given)
 

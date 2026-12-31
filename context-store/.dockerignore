@@ -2,3 +2,4 @@
 !pyproject.toml
 !uv.lock
 !context_store/*.py
+!documents/**/*.md

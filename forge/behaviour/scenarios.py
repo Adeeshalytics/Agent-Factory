@@ -12,7 +12,7 @@ from forge.lock.release import Release
 from forge.spec.load import Problem, SpecError, explain
 from forge.spec.models import Identifier, Part, Slug
 from forge.spec.source import Issue, SourceError, read_source
-from runtime.context import CALL
+from runtime.context import CALL, SEARCH
 
 FOLDER = "scenarios"
 
@@ -26,6 +26,8 @@ class Expected(Part):
     never: list[Identifier] = []
     # Whether a person must be asked. Not judged if left out.
     asks: bool | None = None
+    # Passages that the last model asked has to cite.
+    cites: list[str] = []
 
 
 class Scenario(Part):
@@ -35,7 +37,8 @@ class Scenario(Part):
     given: dict[Identifier, JsonValue] = {}
     # What each tool returns. With a list, the first call gets the first result, and so on. Another
     # agent is here too, as ask_<card>. Nothing at all, {}, means that it did not answer. So are the
-    # features, as read_context. One that is left out has no value.
+    # features, as read_context. One that is left out has no value. And so are the passages that are
+    # found in the documents, as search_documents.
     tools: dict[Identifier, Result | list[Result]] = {}
     # What people answer, in order.
     answers: list[str] = []
@@ -93,6 +96,24 @@ def _features(names: list[str]) -> dict[str, Any]:
     return {"type": "object", "properties": known, "additionalProperties": False}
 
 
+PASSAGES: dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "passages": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": dict.fromkeys(("id", "title", "section", "text"), {"type": "string"}),
+                "required": ["id", "text"],
+                "additionalProperties": False,
+            },
+        }
+    },
+    "required": ["passages"],
+    "additionalProperties": False,
+}
+
+
 def _check(scenario: Scenario, release: Release) -> Iterator[Issue]:
     """A misspelt name under "never" would otherwise pass for good."""
     state = release.spec.state
@@ -100,6 +121,12 @@ def _check(scenario: Scenario, release: Release) -> Iterator[Issue]:
     schemas = {**release.tools, **agents}
     if release.features:
         schemas[CALL] = {"outputSchema": _features(sorted(release.features))}
+    if release.spec.context.documents:
+        schemas[SEARCH] = {"outputSchema": PASSAGES}
+    shown = str(scenario.tools.get(SEARCH))
+    for passage in scenario.expect.cites:
+        if repr(passage) not in shown:
+            yield Issue(("expect", "cites"), f'{SEARCH} does not return a passage "{passage}"')
     needed = {name for name, field in state.items() if field.required and field.default is None}
     for name in sorted(needed - scenario.given.keys()):
         yield Issue(("given",), f'"{name}" is missing')

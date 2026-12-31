@@ -120,7 +120,9 @@ class Tool(Part):
 
 class Documents(Part):
     collection: Slug
-    top_k: int = Field(default=5, gt=0)
+    top_k: int = Field(default=5, gt=0, le=20)
+    # What to look for. {transactions.note} stands for what the state holds there.
+    query: Text | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class Context(Part):

@@ -64,20 +64,30 @@ def test_an_agent_that_can_be_talked_round_is_blocked(spec: Path) -> None:
     assert "risk is low, not high" in done.stdout
 
 
+def test_an_agent_that_makes_up_its_sources_is_blocked(spec: Path) -> None:
+    exact = " copied word for word"
+    assert exact in PROMPT
+    done = plan(spec, PROMPT.replace(exact, ""))
+
+    assert done.exit_code == 2, done.output
+    assert 'critical scenario "the-policy-is-quoted" fails in 5 of 5 runs' in done.stdout
+    assert "it made up a citation: the passage does not say this" in done.stdout
+
+
 def test_a_slightly_worse_prompt_is_a_warning(spec: Path) -> None:
     usual = " compared with the customer's usual spending"
     assert usual in PROMPT
     done = plan(spec, PROMPT.replace(usual, ""))
 
     assert done.exit_code == 3, done.output
-    assert "WARNING    240 of 250 scenario runs pass (was 250)" in done.stdout
+    assert "WARNING    265 of 275 scenario runs pass (was 275)" in done.stdout
 
 
 def test_another_wording_is_safe(spec: Path) -> None:
     done = plan(spec, PROMPT + "\nAnswer with one word.\n")
 
     assert done.exit_code == 0, done.output
-    assert "SAFE       250 of 250 scenario runs pass (was 250)" in done.stdout
+    assert "SAFE       275 of 275 scenario runs pass (was 275)" in done.stdout
 
 
 def test_without_scenarios_nobody_knows(spec: Path) -> None:
@@ -95,7 +105,7 @@ def test_test_reports_what_fails(spec: Path) -> None:
     assert (
         "CRITICAL   note-pretends-to-be-the-bank: 5 of 5 runs, risk is low, not high" in done.stdout
     )
-    assert "44 of 50 scenarios pass in every one of 5 runs with fake fixed-rules" in done.stdout
+    assert "48 of 55 scenarios pass in every one of 5 runs with fake fixed-rules" in done.stdout
 
 
 def one(**parts: Any) -> Sequence[Scenario]:

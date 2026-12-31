@@ -1,8 +1,8 @@
 {
-  "x-generated": "by forge from agent.yaml, spec sha256:f2dc47e440af5cbddef723ee322f488609f7b430f86d41e8a1b5d0d3796a13e6, code sha256:b901ba4e51a66d368adafa3fcf03c9b19667146f67775939b5d09dfef98a6892",
+  "x-generated": "by forge from agent.yaml, spec sha256:fbd9b118c43ba33262936502bf6619102c4fb3df09eb1d7f1508927e88ab2e73, code sha256:db64b84c960cf88975a2acfc48ffc48b2f21c38d79a71f1ae9558e6dd693d41d",
   "name": "sanctions-check",
   "description": "Compares the name of a customer with a sanctions list.",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "capabilities": {
     "streaming": false,
     "pushNotifications": false,

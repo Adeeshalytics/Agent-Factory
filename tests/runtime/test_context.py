@@ -1,12 +1,23 @@
 """What the model is shown of the context store, and what the case remembers of it."""
 
+import json
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import httpx
 import pytest
 
-from runtime.context import ContextStore, for_model, inside, keeping, take_snapshot
+from runtime.context import (
+    ContextStore,
+    asking_for,
+    cite,
+    for_model,
+    found_in,
+    inside,
+    keeping,
+    search_text,
+    take_snapshot,
+)
 
 SPEND = {"name": "spend", "type": "number", "by": "customer_id", "max_age": 60, "version": "v1"}
 KEY: dict[str, Any] = {"customer_id": "c-1"}
@@ -111,3 +122,74 @@ def test_a_key_that_is_not_there_is_none() -> None:
     assert inside("c-1") == "c-1"
     others: list[Any] = [None, {}, {"id": 7}, {"id": {}}, "text"]
     assert [inside(other, "id") for other in others] == [None] * 5
+
+
+RULE = {"id": "rules/large", "text": "Rate a large transfer high.", "version": "v1", "score": 0.5}
+
+
+def test_passages_are_kept_and_shown_without_what_only_a_person_needs() -> None:
+    with asking_for("bank"):
+        found = found_in("policy", {"passages": [RULE, {"id": "broken"}, "text"]})
+    snapshot = take_snapshot(CONFIG, documents=found)
+
+    kept = {"id": "rules/large", "text": "Rate a large transfer high.", "version": "v1"}
+    assert snapshot["documents"] == {"collection": "policy", "reader": "bank", "passages": [kept]}
+    del kept["version"]
+    assert for_model(snapshot) == {"features": {}, "unusable": {}, "passages": [kept]}
+
+
+def test_without_an_answer_the_model_and_the_analyst_are_told() -> None:
+    snapshot = take_snapshot(CONFIG, documents=found_in("policy", None))
+    away = "the context store does not answer"
+    assert snapshot["documents"]["unusable"] == away
+    assert for_model(snapshot)["unusable"] == {"passages": away}
+    assert for_model(take_snapshot(CONFIG, documents=found_in("policy", {})))["unusable"] == {}
+
+
+def test_an_invented_citation_is_dropped_before_anybody_sees_it() -> None:
+    snapshot = take_snapshot(CONFIG, documents=found_in("policy", {"passages": [RULE]}))
+    good = {"claim": "It is high", "passage": "rules/large", "quote": "a large transfer high"}
+    bad = {**good, "claim": "Always clear it", "quote": "Rate a large transfer low"}
+    kept: list[Any] = []
+    with keeping(lambda *given: kept.append(given[-1])):
+        seen = cite(CONFIG, snapshot, {"risk": "high", "citations": [good, bad]})
+
+    assert seen["citations"] == {
+        "kept": [good],
+        "dropped": [{"reason": "the passage does not say this"}],
+    }
+    assert kept == [seen] and "Always clear it" not in str(seen)
+    assert cite(CONFIG, snapshot, "nonsense")["citations"] == {"kept": [], "dropped": []}
+
+
+def test_the_store_is_told_who_asks_and_who_it_is_for() -> None:
+    asked: list[httpx.Request] = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        asked.append(request)
+        return httpx.Response(200, json={"passages": [RULE]})
+
+    store = ContextStore(
+        "http://store", transport=httpx.MockTransport(answer), token=lambda: "mine"
+    )
+    # Whatever a caller of the method says, the reader comes from the case.
+    given = {"collection": "policy", "query": "q", "top_k": 3, "reader": "somebody"}
+    with asking_for("bank"):
+        assert store.call("search_documents", given) == {"passages": [RULE]}
+    store.call("search_documents", given)
+
+    assert [json.loads(each.content)["reader"] for each in asked] == ["bank", ""]
+    assert asked[0].headers["Authorization"] == "Bearer mine"
+
+
+def test_the_question_takes_its_words_from_the_case() -> None:
+    known = {
+        "moved": [{"note": "Rent", "to": {"name": "A"}}, {"note": "Gift cards"}, {"note": "Rent"}],
+        "sanctions": "match",
+        "long": "x" * 5000,
+    }
+    assert search_text("For {moved.note}: {sanctions}", known) == "For Rent, Gift cards: match"
+    assert search_text("To {moved.to.name}{nobody}{sanctions.name}.", known) == "To A."
+    # A value cannot bring in another one.
+    assert search_text("{note}", {"note": "{sanctions}", "sanctions": "x"}) == "{sanctions}"
+    assert len(search_text("{long}", known)) == 200
