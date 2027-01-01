@@ -103,8 +103,19 @@ class Toolbox:
         (work / "config.json").write_text(json.dumps({"auths": signed_in}), encoding="utf-8")
 
     def run(self, tool: str, *arguments: str) -> str:
-        options = ["--rm", "--network=host", f"--volume={self.work}:/work", "--workdir=/work"]
-        options += ["--env=HOME=/work", "--env=DOCKER_CONFIG=/work", "--env=COSIGN_PASSWORD"]
+        options = [
+            "--rm",
+            "--quiet",
+            "--network=host",
+            f"--volume={self.work}:/work",
+            "--workdir=/work",
+        ]
+        options += [
+            "--env=HOME=/work",
+            "--env=TMPDIR=/work",
+            "--env=DOCKER_CONFIG=/work",
+            "--env=COSIGN_PASSWORD",
+        ]
         if tool == COSIGN:
             # GitHub Actions gives them to a job that may say who it is.
             options += [
@@ -307,7 +318,7 @@ class Press:
 
     def _list(self, item: Item, platform: str, exact: str) -> Path:
         path = f"{item.name}-{item.version}-{platform.replace('/', '-')}.spdx.json"
-        self._tools.run(SYFT, "scan", f"registry:{exact}", f"--output=spdx-json={path}", "--quiet")
+        self._tools.run(SYFT, "scan", f"registry:{exact}", f"--output=spdx-json={path}")
         return self._tools.work / path
 
     def charts(self, version: str) -> list[Item]:
