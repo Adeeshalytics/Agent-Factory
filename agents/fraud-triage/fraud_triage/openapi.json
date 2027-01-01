@@ -1,9 +1,9 @@
 {
-  "x-generated": "by forge from agent.yaml, spec sha256:ab964bb0343a68be2af14e0e1f1f0042fc09580e0048ba4799bd015eb9169da4, code sha256:4da9ad33d3b5fca0655ed4fd5241095d52bbf298bf16d2bb239829f4b888c369",
+  "x-generated": "by forge from agent.yaml, spec sha256:c51f10d10937ec4c55bfbd03aee76ba7ef924e9b3493e7e5b93c0a76f9cf8a90, code sha256:5971150eda94dd965ff63d5c13d2ae48dc28a6e45999ac491ade4b42a783cdff",
   "openapi": "3.1.0",
   "info": {
     "title": "fraud-triage",
-    "version": "2.4.0",
+    "version": "3.0.0",
     "description": "Rates the risk of a fraud alert and opens a case at the bank if an analyst agrees."
   },
   "security": [
@@ -596,7 +596,7 @@
           "snapshots"
         ]
       },
-      "AnalystCheckQuestion": {
+      "HumanReviewQuestion": {
         "type": "object",
         "properties": {
           "alert_id": {
@@ -654,7 +654,7 @@
       "Question": {
         "anyOf": [
           {
-            "$ref": "#/components/schemas/AnalystCheckQuestion"
+            "$ref": "#/components/schemas/HumanReviewQuestion"
           }
         ]
       },
