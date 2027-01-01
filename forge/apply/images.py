@@ -28,23 +28,65 @@ class Images(Protocol):
     def find_image(self, release: Release) -> str | None: ...
 
 
+class Published:
+    """Images that are on this computer or in a registry."""
+
+    def __init__(self, registry: str) -> None:
+        self._registry = registry
+
+    def find_image(self, release: Release) -> str | None:
+        name = image(release)
+        if is_built(name, release.hash):
+            return name
+        if not self._registry:
+            return None
+        # Perhaps somebody else has built it.
+        far = f"{self._registry}/{name}"
+        try:
+            docker("pull", "--quiet", far)
+        except DeployError:
+            return None
+        return far if is_built(far, release.hash) else None
+
+
 def build_release(folder: Path, release: Release) -> str:
     """The image of a release, from the folder of its agent. Nothing happens if it is there."""
-    package = package_name(release.spec)
-    with _context() as context:
-        _copy(folder / package, context / package)
-        (context / "release.lock").write_text(release.to_text(), encoding="utf-8", newline="\n")
-        _build(context, image(release), release.hash, package)
+    with release_context(folder, release) as context:
+        _build(context, image(release), release.hash, package_name(release.spec))
     return image(release)
 
 
 def build_router() -> str:
     """The image of the router, which has another name whenever its code has changed."""
-    with _context() as context:
-        digest = _digest(context)
+    with router_context() as (context, digest):
         name = f"agent-factory/router:{digest[:12]}"
         _build(context, name, digest)
     return name
+
+
+@contextmanager
+def release_context(folder: Path, release: Release) -> Iterator[Path]:
+    """A folder with everything that goes into the image of a release."""
+    package = package_name(release.spec)
+    with _context() as context:
+        _copy(folder / package, context / package)
+        (context / "release.lock").write_text(release.to_text(), encoding="utf-8", newline="\n")
+        yield context
+
+
+@contextmanager
+def router_context() -> Iterator[tuple[Path, str]]:
+    """The same for the router, and the digest of it."""
+    with _context() as context:
+        yield context, _digest(context)
+
+
+def build_options(label: str, package: str = "") -> list[str]:
+    return [
+        f"--label={LABEL}={label}",
+        f"--build-arg=PACKAGE={package}",
+        f"--file={ROOT / DOCKERFILE}",
+    ]
 
 
 @contextmanager
@@ -81,10 +123,8 @@ def is_built(name: str, label: str) -> bool:
 def _build(context: Path, name: str, label: str, package: str = "") -> None:
     if is_built(name, label):
         return
-    docker(
-        "build", "--quiet", f"--tag={name}", f"--label={LABEL}={label}",
-        f"--build-arg=PACKAGE={package}", f"--file={ROOT / DOCKERFILE}", str(context),
-    )  # fmt: skip
+    options = build_options(label, package)
+    docker("build", "--quiet", f"--tag={name}", *options, str(context))
 
 
 def image(release: Release) -> str:

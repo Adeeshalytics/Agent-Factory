@@ -14,7 +14,7 @@ from typer.exceptions import TyperException
 from forge.apply.agent import AgentError, RunningAgent
 from forge.apply.compose import Compose
 from forge.apply.helm import Helm
-from forge.apply.images import DeployError, Images
+from forge.apply.images import DeployError, Images, Published
 from forge.apply.signin import from_environment
 from forge.apply.upgrade import ApplyError, NewPlanNeeded, SavedPlan, apply, findings_of, locked
 from forge.behaviour.record import copy_case
@@ -35,6 +35,9 @@ from forge.lock.release import (
 )
 from forge.plan.check import Plan, compare
 from forge.plan.findings import Verdict
+from forge.plan.text import describe, fits_beside, places
+from forge.publish import PublishError, publish
+from forge.review import LABEL, review, to_markdown, worst
 from forge.spec.load import SpecError, load_spec
 from forge.spec.models import AgentStep
 from runtime.service.audit import BrokenChain, Chain
@@ -244,8 +247,7 @@ def plan_command(
     else:
         _show(judged, waiting)
         if judged.is_blocked:
-            beside = compare(plan.old, release, waiting, side_by_side=True)
-            if plan.is_blocked and not beside.is_blocked:
+            if fits_beside(plan, waiting):
                 typer.echo(
                     f"\nIt can run next to {plan.old.spec.version}, which then finishes its own "
                     "cases: add --side-by-side"
@@ -264,6 +266,42 @@ def plan_command(
         ).write(out)
         typer.echo(f"\nSaved in {out}. Nothing has changed yet: run forge apply {out}")
     if judged and judged.needs_a_look and not accept_warnings:
+        raise typer.Exit(WARNINGS)
+
+
+@app.command(name="review")
+def review_command(
+    base: Annotated[str, typer.Argument(help="Branch or commit that this one goes into")],
+    agents: Annotated[str, typer.Option(help="Folder that holds the agents")] = "agents",
+    registry: Annotated[
+        str, typer.Option(help="Where forge publish put the old releases, to compare answers")
+    ] = "",
+    side_by_side: Annotated[
+        bool,
+        typer.Option("--side-by-side", help=f"Both releases will run, as the label {LABEL} says"),
+    ] = False,
+    out: Annotated[Path | None, typer.Option(help="Write the result here as Markdown")] = None,
+    accept_warnings: Annotated[
+        bool, typer.Option("--accept-warnings", help="Exit with 0 if there are only warnings")
+    ] = False,
+) -> None:
+    """Compare every agent with its last release on another branch. Exits like forge plan."""
+    images = Published(registry)
+    try:
+        found = review(
+            Path(), agents, base, side_by_side, lambda spec, plan: _test(spec, plan, images)
+        )
+    except (SpecError, LockError, RunError, ValueError) as error:
+        typer.echo(str(error), err=True)
+        raise typer.Exit(FAILED) from None
+    text = to_markdown(found)
+    typer.echo(text)
+    if out:
+        out.write_text(text, encoding="utf-8", newline="\n")
+    verdict = worst(found)
+    if verdict == "BLOCKED":
+        raise typer.Exit(BLOCKED)
+    if verdict == "WARNINGS" and not accept_warnings:
         raise typer.Exit(WARNINGS)
 
 
@@ -294,6 +332,27 @@ def apply_command(
         raise typer.Exit(FAILED) from None
 
 
+@app.command(name="publish")
+def publish_command(
+    registry: Annotated[str, typer.Option(help="Registry to push to, such as ghcr.io/somebody")],
+    out: Annotated[Path, typer.Option(help="New folder for the files of the release")],
+    tag: Annotated[
+        str | None, typer.Option(help="Git tag of the release, which has to fit the version")
+    ] = None,
+    agents: Annotated[Path, typer.Option(help="Folder that holds the agents")] = Path("agents"),
+    key: Annotated[
+        Path | None,
+        typer.Option(help="Private cosign key. GitHub Actions needs none: its name is signed"),
+    ] = None,
+) -> None:
+    """Build, scan, sign and push the images of all locked agents, the router and the charts."""
+    try:
+        publish(agents, registry, out, tag, key, typer.echo)
+    except (SpecError, GenerateError, LockError, DeployError, PublishError) as error:
+        typer.echo(str(error), err=True)
+        raise typer.Exit(FAILED) from None
+
+
 @app.command()
 def status(
     url: Annotated[str, typer.Argument(help="Address of the running agent")],
@@ -307,7 +366,7 @@ def status(
         raise typer.Exit(FAILED) from None
     for version in sorted(states, key=numbers):
         if states[version] in ("open", "closed", "draining"):
-            typer.echo(f"{version:<10}{states[version]:<10}{_places(waiting.get(version, {}))}")
+            typer.echo(f"{version:<10}{states[version]:<10}{places(waiting.get(version, {}))}")
 
 
 @app.command()
@@ -437,31 +496,8 @@ def _test(spec: Path, plan: Plan, images: Images) -> Plan:
         return settle(plan, judge(scenarios, before.result(), after.result(), limits))
 
 
-def _places(waiting: dict[str, int]) -> str:
-    return ", ".join(f'{count} at "{step}"' for step, count in waiting.items()) or "none"
-
-
 def _show(plan: Plan, waiting: dict[str, int] | None = None) -> None:
     typer.echo(f"{plan.old.title} -> {plan.new.spec.version}")
     if waiting is not None:
-        typer.echo(f"Waiting cases: {_places(waiting)}")
-    typer.echo()
-    for finding in plan.findings:
-        typer.echo(f"{finding.verdict.value:<11}{finding.message}")
-        if finding.reason:
-            typer.echo(f"{'':<11}{finding.reason}")
-        if finding.fix:
-            typer.echo(f"{'':<11}fix: {finding.fix}")
-    if not plan.findings:
-        typer.echo("No changes")
-    if plan.has(Verdict.BEHAVIOUR):
-        typer.echo("\nBEHAVIOUR means answers may differ. The two releases were not compared.")
-    typer.echo(f"\nVersion needed: {plan.needed.name if plan.needed else 'any'}")
-    if plan.version_problem:
-        typer.echo(f"BLOCKED: {plan.version_problem}")
-    elif plan.is_blocked:
-        typer.echo("Result: BLOCKED")
-    elif plan.needs_a_look:
-        typer.echo("Result: WARNINGS")
-    else:
-        typer.echo("Result: SAFE")
+        typer.echo(f"Waiting cases: {places(waiting)}")
+    typer.echo(f"\n{describe(plan)}")
