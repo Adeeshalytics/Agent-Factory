@@ -21,7 +21,7 @@ LABEL = "side-by-side"
 EXPLAINED = {
     "BLOCKED": "An agent cannot replace its last release as it is.",
     "WARNINGS": "No rule forbids it, but somebody should look at the warnings.",
-    "SAFE": "Every agent can replace its last release.",
+    "SAFE": "Nothing here breaks the last release of an agent.",
 }
 
 Test = Callable[[Path, Plan], Plan]
