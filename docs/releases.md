@@ -51,7 +51,7 @@ The charts need the values that `forge apply` works out. They are published for 
 
 ## Check a release
 
-Nothing has been published yet. After the first tag, this is how to check it. The signature names the workflow and the tag that made the image. There is no key that could be stolen:
+The signature names the workflow and the tag that made the image. There is no key that could be stolen:
 
 ```sh
 cosign verify ghcr.io/adeeshalytics/agent-factory/fraud-triage:2.4.0 \
