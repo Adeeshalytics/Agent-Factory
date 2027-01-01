@@ -17,11 +17,10 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_valida
 from forge.apply.images import (
     ROOT,
     DeployError,
+    Published,
     build_release,
     build_router,
     docker,
-    image,
-    is_built,
     run,
 )
 from forge.generate.contracts import Schema
@@ -140,16 +139,7 @@ class Helm:
         self._pushed[release.spec.version] = self._push(build_release(self._folder, release))
 
     def find_image(self, release: Release) -> str | None:
-        name = image(release)
-        if is_built(name, release.hash):
-            return name
-        # Perhaps somebody else has built it.
-        far = f"{self._settings.registry}/{name}"
-        try:
-            docker("pull", "--quiet", far)
-        except DeployError:
-            return None
-        return far if is_built(far, release.hash) else None
+        return Published(self._settings.registry).find_image(release)
 
     def is_deployed(self) -> bool:
         return bool(self._deployments("router"))

@@ -33,6 +33,8 @@ Early. What exists today:
   approved, each case has limits, and a hash-chained audit log shows who decided what.
 - [Helm charts](docs/kubernetes.md) with network rules that follow from `agent.yaml`: a release reaches only what it
   uses. One test upgrades an agent with waiting cases in a real cluster.
+- A [check on every pull request](docs/releases.md) that fails if an agent could not replace its last release, and a
+  workflow that turns a tag into signed images for x86 and ARM, with a list of what is in them.
 - For each agent, a generated [agent card, OpenAPI file, MCP server](docs/api.md#other-agents) and
   [Python and TypeScript clients](agents/fraud-triage/sdk).
 - Scenarios that run on both releases before an upgrade. A worse prompt is blocked if a critical scenario fails or the
@@ -221,7 +223,7 @@ skipped without Node.js 24.
 
 ```sh
 docker compose up -d --build --wait
-uv run pytest --ignore tests/context --ignore tests/kubernetes
+uv run pytest --ignore tests/context --ignore tests/kubernetes --ignore tests/publish
 ```
 
 With the context store, which takes about 1.5 GB of memory more:
@@ -239,6 +241,13 @@ In a local Kubernetes cluster, which takes about 3 GB of memory:
 ```sh
 sh deploy/cluster/up.sh
 uv run pytest tests/kubernetes
+```
+
+With a local registry, which builds every image for two processors:
+
+```sh
+docker compose -f deploy/cluster/compose.yaml up -d --wait registry
+uv run pytest tests/publish
 ```
 
 PostgreSQL listens on port 55432, Redis on 56379, the MCP servers on 58001 and 58002, the mock bank on 58080 and
